@@ -1,0 +1,37 @@
+# Personal runtime data, credentials, biometric embeddings, logs & snapshots (NEVER commit!)
+data/*
+!data/config.example.json
+captures/*
+!captures/.gitkeep
+
+# Large ONNX model weights (fetched via scripts/download_models.py)
+models/*.onnx
+models/*.ort
+!models/.gitkeep
+
+# Compiled native binaries (built via scripts/build_native.ps1 or GitHub Releases)
+native/*.exe
+native/*.pdb
+native/*.dll
+
+# Python / build / IDE artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
+*.log
+*.tmp
+.env
+.env.*
+Thumbs.db
+Desktop.ini
+.DS_Store

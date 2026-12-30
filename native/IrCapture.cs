@@ -56,9 +56,16 @@ namespace OpenGlance.Native
             double targetFps = 12.0;
             bool deFlicker = true;
             int initTorch = 100;
+            string reqKind = "auto";
+            string reqDevice = "";
+            bool listOnly = false;
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--fps" && i + 1 < args.Length)
+                if (args[i] == "--list")
+                {
+                    listOnly = true;
+                }
+                else if (args[i] == "--fps" && i + 1 < args.Length)
                 {
                     double v;
                     if (double.TryParse(args[i + 1], out v) && v >= 1.0 && v <= 30.0) targetFps = v;
@@ -71,14 +78,36 @@ namespace OpenGlance.Native
                         initTorch = Math.Max(0, Math.Min(100, tv));
                     }
                 }
+                else if (args[i] == "--kind" && i + 1 < args.Length)
+                {
+                    reqKind = (args[i + 1] ?? "auto").Trim().ToLowerInvariant();
+                }
+                else if (args[i] == "--device" && i + 1 < args.Length)
+                {
+                    reqDevice = (args[i + 1] ?? "").Trim();
+                }
                 else if (args[i] == "--no-deflicker")
                 {
                     deFlicker = false;
                 }
             }
+
+            if (listOnly)
+            {
+                try
+                {
+                    return ListDevices();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("FATAL: " + ex.Message);
+                    return 1;
+                }
+            }
+
             _targetTorch = initTorch;
 
-            // Watch stdin for live commands ("TORCH <0..100>", "FASTQUIT") and EOF so parent death cleanly releases the IR camera
+            // Watch stdin for live commands ("TORCH <0..100>", "FASTQUIT") and EOF so parent death cleanly releases the camera
             Thread stdinWatcher = new Thread(() =>
             {
                 try
@@ -118,7 +147,7 @@ namespace OpenGlance.Native
 
             try
             {
-                return Run(targetFps, deFlicker);
+                return Run(targetFps, deFlicker, reqKind, reqDevice);
             }
             catch (Exception ex)
             {
@@ -129,34 +158,108 @@ namespace OpenGlance.Native
             }
         }
 
-        private static int Run(double targetFps, bool deFlicker)
+        private static int ListDevices()
+        {
+            var groups = AwaitOp(MediaFrameSourceGroup.FindAllAsync());
+            foreach (var g in groups)
+            {
+                bool hasIr = g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Infrared);
+                bool hasColor = g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Color);
+                string cleanName = (g.DisplayName ?? "Camera").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+                string cleanId = (g.Id ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (hasIr)
+                {
+                    Console.WriteLine("DEVICE\tir\t" + cleanName + "\t" + cleanId);
+                }
+                if (hasColor)
+                {
+                    Console.WriteLine("DEVICE\tcolor\t" + cleanName + "\t" + cleanId);
+                }
+            }
+            return 0;
+        }
+
+        private static bool MatchesDevice(MediaFrameSourceGroup g, string reqDevice)
+        {
+            if (string.IsNullOrEmpty(reqDevice)) return true;
+            if (string.Equals(g.Id, reqDevice, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(g.DisplayName, reqDevice, StringComparison.OrdinalIgnoreCase)) return true;
+            return (g.DisplayName ?? "").IndexOf(reqDevice, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static int Run(double targetFps, bool deFlicker, string reqKind, string reqDevice)
         {
             var groups = AwaitOp(MediaFrameSourceGroup.FindAllAsync());
             MediaFrameSourceGroup grp = null;
-            foreach (var g in groups)
+            MediaFrameSourceKind chosenKind = MediaFrameSourceKind.Infrared;
+
+            bool allowIr = (reqKind == "auto" || reqKind == "ir");
+            bool allowColor = (reqKind == "auto" || reqKind == "color");
+
+            // 1. Prefer Infrared when allowed
+            if (allowIr)
             {
-                if (string.Equals(g.DisplayName, "Integrated IR Camera", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(reqDevice))
                 {
-                    grp = g;
-                    break;
+                    foreach (var g in groups)
+                    {
+                        if (g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Infrared) && MatchesDevice(g, reqDevice))
+                        {
+                            grp = g;
+                            chosenKind = MediaFrameSourceKind.Infrared;
+                            break;
+                        }
+                    }
+                }
+                if (grp == null && string.IsNullOrEmpty(reqDevice))
+                {
+                    foreach (var g in groups)
+                    {
+                        if (string.Equals(g.DisplayName, "Integrated IR Camera", StringComparison.OrdinalIgnoreCase)
+                            && g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Infrared))
+                        {
+                            grp = g;
+                            chosenKind = MediaFrameSourceKind.Infrared;
+                            break;
+                        }
+                    }
+                }
+                if (grp == null && string.IsNullOrEmpty(reqDevice))
+                {
+                    foreach (var g in groups)
+                    {
+                        if (g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Infrared))
+                        {
+                            grp = g;
+                            chosenKind = MediaFrameSourceKind.Infrared;
+                            break;
+                        }
+                    }
                 }
             }
-            if (grp == null)
+
+            // 2. Fall back to (or explicitly select) Color RGB camera
+            if (grp == null && allowColor)
             {
                 foreach (var g in groups)
                 {
-                    if (g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Infrared))
+                    if (g.SourceInfos.Any(si => si.SourceKind == MediaFrameSourceKind.Color) && MatchesDevice(g, reqDevice))
                     {
                         grp = g;
+                        chosenKind = MediaFrameSourceKind.Color;
                         break;
                     }
                 }
             }
+
             if (grp == null)
             {
-                Console.Error.WriteLine("ERROR: Infrared camera not found.");
+                Console.Error.WriteLine(reqKind == "ir"
+                    ? "ERROR: Infrared camera not found."
+                    : "ERROR: No compatible camera found.");
                 return 2;
             }
+            bool isColorMode = (chosenKind == MediaFrameSourceKind.Color);
 
             var settings = new MediaCaptureInitializationSettings
             {
@@ -225,7 +328,7 @@ namespace OpenGlance.Native
                 MediaFrameSource src = null;
                 foreach (var kv in mc.FrameSources)
                 {
-                    if (kv.Value.Info.SourceKind == MediaFrameSourceKind.Infrared)
+                    if (kv.Value.Info.SourceKind == chosenKind)
                     {
                         src = kv.Value;
                         break;
@@ -233,26 +336,50 @@ namespace OpenGlance.Native
                 }
                 if (src == null)
                 {
-                    Console.Error.WriteLine("ERROR: Infrared frame source missing.");
+                    Console.Error.WriteLine("ERROR: Selected camera frame source missing.");
                     return 3;
                 }
 
                 if (!isShared)
                 {
                     MediaFrameFormat bestFmt = null;
-                    long bestPx = 0;
-                    double bestFps = 0;
-                    foreach (var f in src.SupportedFormats)
+                    if (isColorMode)
                     {
-                        long px = (long)f.VideoFormat.Width * (long)f.VideoFormat.Height;
-                        double fps = f.FrameRate.Denominator > 0
-                            ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
-                            : 0.0;
-                        if (px > bestPx || (px == bestPx && fps > bestFps))
+                        // For RGB webcams pick a crisp, CPU-friendly format nearest 640x480 @ >=15 fps
+                        double bestScore = double.MaxValue;
+                        foreach (var f in src.SupportedFormats)
                         {
-                            bestPx = px;
-                            bestFps = fps;
-                            bestFmt = f;
+                            int fw = (int)f.VideoFormat.Width;
+                            int fh = (int)f.VideoFormat.Height;
+                            if (fw < 320 || fh < 240) continue;
+                            double fps = f.FrameRate.Denominator > 0
+                                ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
+                                : 0.0;
+                            if (fps > 0 && fps < 10.0) continue;
+                            double score = Math.Abs(fw - 640) * 1.5 + Math.Abs(fh - 480) + (fw > 1280 ? 800.0 : 0.0);
+                            if (score < bestScore)
+                            {
+                                bestScore = score;
+                                bestFmt = f;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        long bestPx = 0;
+                        double bestFps = 0;
+                        foreach (var f in src.SupportedFormats)
+                        {
+                            long px = (long)f.VideoFormat.Width * (long)f.VideoFormat.Height;
+                            double fps = f.FrameRate.Denominator > 0
+                                ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
+                                : 0.0;
+                            if (px > bestPx || (px == bestPx && fps > bestFps))
+                            {
+                                bestPx = px;
+                                bestFps = fps;
+                                bestFmt = f;
+                            }
                         }
                     }
                     if (bestFmt != null)
@@ -262,15 +389,6 @@ namespace OpenGlance.Native
                 }
 
                 var cf = src.CurrentFormat;
-                Console.Error.WriteLine(string.Format(
-                    "READY: camera='{0}' mode={1} format={2}x{3} subtype={4}",
-                    grp.DisplayName,
-                    isShared ? "SharedReadOnly" : "ExclusiveControl",
-                    cf != null ? cf.VideoFormat.Width : 0,
-                    cf != null ? cf.VideoFormat.Height : 0,
-                    cf != null ? cf.Subtype : "?"
-                ));
-
                 reader = AwaitOp(mc.CreateFrameReaderAsync(src));
                 var status = AwaitOp(reader.StartAsync());
                 if (status != MediaFrameReaderStartStatus.Success)
@@ -279,15 +397,16 @@ namespace OpenGlance.Native
                     return 4;
                 }
 
-                // Enable IR illuminator (TorchControl) + smooth highlight-aware manual exposure
+                // Enable IR illuminator (TorchControl) + smooth highlight-aware manual exposure ONLY for Infrared mode
                 Windows.Media.Devices.TorchControl torchCtrl = null;
                 Windows.Media.Devices.ExposureControl expCtrl = null;
                 long expMinT = 0, expMaxT = 0, expStepT = 1;
                 long aeMinT = 0, aeMaxT = 0, curExpT = -1;
                 bool isRealtekScale = false;
+                bool torchSupported = false;
                 int appliedTorch = -1;
                 DateTime lastAeAdjust = DateTime.MinValue;
-                if (!isShared)
+                if (!isShared && !isColorMode)
                 {
                     try
                     {
@@ -334,12 +453,24 @@ namespace OpenGlance.Native
                         if (tc != null && tc.Supported)
                         {
                             torchCtrl = tc;
+                            torchSupported = true;
                             appliedTorch = _targetTorch;
                             ApplyTorch(torchCtrl, appliedTorch, isRealtekScale);
                         }
                     }
                     catch { }
                 }
+
+                Console.Error.WriteLine(string.Format(
+                    "READY: camera='{0}' kind={1} mode={2} format={3}x{4} subtype={5} torch={6}",
+                    grp.DisplayName,
+                    isColorMode ? "color" : "ir",
+                    isShared ? "SharedReadOnly" : "ExclusiveControl",
+                    cf != null ? cf.VideoFormat.Width : 0,
+                    cf != null ? cf.VideoFormat.Height : 0,
+                    cf != null ? cf.Subtype : "?",
+                    torchSupported ? 1 : 0
+                ));
 
                 Stream stdout = Console.OpenStandardOutput();
                 byte[] header = new byte[20];
@@ -364,6 +495,7 @@ namespace OpenGlance.Native
                 int[] hist10 = new int[1024];
                 int[] hist8 = new int[256];
                 byte[] grayOut = null;
+                byte[] bgrOut = null;
                 Windows.Storage.Streams.Buffer rawBuf = null;
                 int rawBufCap = 0;
                 DateTime lastEmit = DateTime.MinValue;
@@ -413,6 +545,58 @@ namespace OpenGlance.Native
                         int mean10 = 0;
                         int aeP995 = -1;
                         int aeP999 = -1;
+
+                        if (isColorMode)
+                        {
+                            using (var bgra = SoftwareBitmap.Convert(sb, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied))
+                            {
+                                int need = pixels * 4;
+                                if (rawBuf == null || rawBufCap < need)
+                                {
+                                    rawBuf = new Windows.Storage.Streams.Buffer((uint)need);
+                                    rawBufCap = need;
+                                }
+                                bgra.CopyToBuffer(rawBuf);
+                                byte[] raw = ReadBufferBytes(rawBuf, need);
+                                int bgrNeed = pixels * 3;
+                                if (bgrOut == null || bgrOut.Length != bgrNeed)
+                                {
+                                    bgrOut = new byte[bgrNeed];
+                                }
+                                long lumaSum = 0;
+                                for (int i = 0, si = 0, di = 0; i < pixels; i++, si += 4, di += 3)
+                                {
+                                    byte b = raw[si];
+                                    byte g = raw[si + 1];
+                                    byte r = raw[si + 2];
+                                    bgrOut[di] = b;
+                                    bgrOut[di + 1] = g;
+                                    bgrOut[di + 2] = r;
+                                    lumaSum += (29 * b + 150 * g + 77 * r) >> 8;
+                                }
+                                mean10 = (int)((lumaSum / Math.Max(1, pixels)) * 4);
+                                bitCode = 1;
+                            }
+
+                            uint cFlags = (isShared ? 1u : 0u) | (bitCode << 1) | 16u;
+                            WriteUInt32LE(header, 4, (uint)w);
+                            WriteUInt32LE(header, 8, (uint)h);
+                            WriteUInt32LE(header, 12, cFlags);
+                            WriteUInt32LE(header, 16, (uint)Math.Max(0, mean10));
+                            try
+                            {
+                                stdout.Write(header, 0, 20);
+                                stdout.Write(bgrOut, 0, pixels * 3);
+                                stdout.Flush();
+                            }
+                            catch
+                            {
+                                _stop = true;
+                                break;
+                            }
+                            lastEmit = DateTime.UtcNow;
+                            continue;
+                        }
 
                         if (pf == BitmapPixelFormat.Yuy2 || pf == BitmapPixelFormat.Gray16)
                         {
@@ -599,7 +783,7 @@ namespace OpenGlance.Native
                             }
                         }
 
-                        uint flags = (isShared ? 1u : 0u) | (bitCode << 1);
+                        uint flags = (isShared ? 1u : 0u) | (bitCode << 1) | (torchSupported ? 32u : 0u);
                         WriteUInt32LE(header, 4, (uint)w);
                         WriteUInt32LE(header, 8, (uint)h);
                         WriteUInt32LE(header, 12, flags);
@@ -622,7 +806,7 @@ namespace OpenGlance.Native
             }
             finally
             {
-                if (!isShared)
+                if (!isShared && !isColorMode)
                 {
                     try
                     {

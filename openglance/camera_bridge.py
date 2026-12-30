@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 import struct
 import subprocess
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 import cv2
 import numpy as np
@@ -16,25 +17,80 @@ from .config import APP_DIR, NATIVE_EXE
 
 
 @dataclass
+class CameraDevice:
+    source_mode: str  # ir | color | opencv
+    device_id: str    # WinRT SourceGroup Id or OpenCV index ("0") / stream URL
+    name: str
+    label: str
+
+
+@dataclass
 class IrFrame:
     gray: np.ndarray  # uint8 (H, W)
-    enhanced: np.ndarray  # uint8 (H, W) CLAHE-enhanced for face detection
+    enhanced: np.ndarray  # uint8 (H, W) CLAHE-enhanced gray (IR) or gray (RGB)
     width: int
     height: int
     is_shared: bool
     bit_depth: int
     raw_mean10: int
     timestamp: float
+    bgr: Optional[np.ndarray] = None  # uint8 (H, W, 3) populated for RGB/Color cameras
+    is_color: bool = False
+    torch_supported: bool = False
+
+
+CameraFrame = IrFrame
+
+
+def enumerate_cameras(exe_path: Path = NATIVE_EXE) -> List[CameraDevice]:
+    """Discover available WinRT Infrared & Color cameras plus DirectShow / virtual camera slots."""
+    devices: List[CameraDevice] = []
+    if exe_path.is_file():
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        try:
+            proc = subprocess.run(
+                [str(exe_path), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=creationflags,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if proc.returncode == 0:
+                for raw_line in (proc.stdout or "").splitlines():
+                    parts = raw_line.split("\t")
+                    if len(parts) >= 4 and parts[0] == "DEVICE":
+                        kind = parts[1].strip().lower()
+                        name = parts[2].strip() or "Camera"
+                        dev_id = parts[3].strip()
+                        if kind == "ir":
+                            devices.append(CameraDevice("ir", dev_id, name, f"[红外] {name}"))
+                        elif kind == "color":
+                            devices.append(CameraDevice("color", dev_id, name, f"[彩色] {name}"))
+        except Exception:
+            pass
+
+    # Always provide standard DirectShow / Virtual camera slots (OBS Virtual Cam, DroidCam, Camo, USB webcams)
+    devices.append(CameraDevice("opencv", "0", "DirectShow #0", "[通用/虚拟镜头] DirectShow #0"))
+    devices.append(CameraDevice("opencv", "1", "DirectShow #1", "[通用/虚拟镜头] DirectShow #1"))
+    return devices
 
 
 class IrCameraBridge:
-    """Streams 640x480 10-bit IR frames cleanly via native WinRT IrCapture.exe."""
+    """Unified multi-source camera bridge supporting:
+    1) Native WinRT 10-bit Infrared cameras (Windows Hello IR with AE, Log-HDR, live IR torch)
+    2) Native WinRT Color RGB webcams (Windows FrameServer sharing)
+    3) OpenCV DirectShow / Virtual / RTSP cameras (OBS Virtual Cam, DroidCam, USB fallback)
+    """
 
     def __init__(
         self,
         fps: int = 12,
         deflicker: bool = True,
         torch_percent: int = 100,
+        source_mode: str = "auto",
+        device_id: str = "",
         on_frame: Optional[Callable[[IrFrame], None]] = None,
         on_status: Optional[Callable[[str, bool], None]] = None,
         exe_path: Path = NATIVE_EXE,
@@ -44,6 +100,8 @@ class IrCameraBridge:
         self._last_dispatch_ts: float = 0.0
         self.deflicker = deflicker
         self._torch_percent = max(0, min(100, int(torch_percent)))
+        self._source_mode = source_mode if source_mode in ("auto", "ir", "color", "opencv") else "auto"
+        self._device_id = str(device_id or "").strip()
         self.on_frame = on_frame
         self.on_status = on_status
         self.exe_path = exe_path
@@ -57,6 +115,8 @@ class IrCameraBridge:
         self._running = False
         self._clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
         self._status_text = "未启动"
+        self._active_is_color = False
+        self._active_torch_supported = False
 
     @property
     def is_running(self) -> bool:
@@ -65,6 +125,22 @@ class IrCameraBridge:
     @property
     def status_text(self) -> str:
         return self._status_text
+
+    @property
+    def source_mode(self) -> str:
+        return self._source_mode
+
+    @property
+    def device_id(self) -> str:
+        return self._device_id
+
+    @property
+    def active_is_color(self) -> bool:
+        return self._active_is_color
+
+    @property
+    def active_torch_supported(self) -> bool:
+        return self._active_torch_supported
 
     def get_latest_frame(self) -> Optional[IrFrame]:
         with self._latest_lock:
@@ -75,7 +151,7 @@ class IrCameraBridge:
         return self._effective_fps
 
     def set_effective_fps(self, fps: float) -> None:
-        """Dynamically throttle downstream CLAHE + AI inference rate without restarting IrCapture.exe."""
+        """Dynamically throttle downstream CLAHE + AI inference rate without restarting capture."""
         self._effective_fps = max(1.0, min(30.0, float(fps)))
 
     def set_torch_percent(self, percent: int) -> None:
@@ -91,6 +167,20 @@ class IrCameraBridge:
             except Exception:
                 pass
 
+    def set_source(self, source_mode: str, device_id: str = "") -> None:
+        """Hot-switch camera source mode / device cleanly."""
+        new_mode = source_mode if source_mode in ("auto", "ir", "color", "opencv") else "auto"
+        new_dev = str(device_id or "").strip()
+        if new_mode == self._source_mode and new_dev == self._device_id:
+            return
+        was_running = self._running
+        if was_running:
+            self.stop("正在切换摄像头...")
+        self._source_mode = new_mode
+        self._device_id = new_dev
+        if was_running:
+            self.start()
+
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             if not self._stop_ev.is_set():
@@ -100,10 +190,10 @@ class IrCameraBridge:
                 return
         self._stop_ev.clear()
         self._running = True
-        self._thread = threading.Thread(target=self._run_loop, daemon=True, name="IrCameraBridge")
+        self._thread = threading.Thread(target=self._run_loop, daemon=True, name="CameraBridge")
         self._thread.start()
 
-    def stop(self, status_text: str = "红外摄像头已停止") -> None:
+    def stop(self, status_text: str = "摄像头已停止") -> None:
         self._stop_ev.set()
         self._running = False
         self._kill_proc()
@@ -113,13 +203,8 @@ class IrCameraBridge:
             self._latest = None
         self._emit_status(status_text, False)
 
-    def release_fast(self, status_text: str = "已快速释放红外摄像头") -> None:
-        """Non-blocking, <1ms trigger to release exclusive IR camera for Windows Hello / Lock screen.
-
-        Synchronously signals FASTQUIT + closes stdin so IrCapture.exe tears down MediaCapture
-        immediately (~30-60ms), while reaping the child process on a background thread so the
-        Qt GUI loop and WinEventHook never stall.
-        """
+    def release_fast(self, status_text: str = "已快速释放摄像头") -> None:
+        """Non-blocking, <1ms trigger to release exclusive IR camera for Windows Hello / Lock screen."""
         self._stop_ev.set()
         self._running = False
         with self._proc_lock:
@@ -197,29 +282,142 @@ class IrCameraBridge:
             buf.extend(chunk)
         return bytes(buf)
 
+    def _ensure_native_exe(self) -> bool:
+        if self.exe_path.is_file():
+            return True
+        build_script = APP_DIR / "scripts" / "build_native.ps1"
+        if build_script.is_file():
+            self._emit_status("首次启动：正在编译原生采集组件...", False)
+            try:
+                subprocess.run(
+                    ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(build_script)],
+                    capture_output=True,
+                    timeout=30,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
+            except Exception:
+                pass
+        return self.exe_path.is_file()
+
+    def _run_opencv_loop(self, device_spec: str) -> None:
+        """Capture standard RGB / USB / DirectShow virtual camera or RTSP URL via OpenCV."""
+        src_arg: object = 0
+        label = "通用镜头 #0"
+        spec = (device_spec or "").strip()
+        if spec.startswith(("rtsp://", "http://", "https://")):
+            src_arg = spec
+            label = "网络流镜头"
+            cap = cv2.VideoCapture(src_arg)
+        else:
+            try:
+                idx = int(spec) if spec else 0
+            except ValueError:
+                idx = 0
+            src_arg = idx
+            label = f"通用/虚拟镜头 #{idx}"
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(idx)
+
+        if not cap.isOpened():
+            self._emit_status(f"未打开 {label}，重连中...", False)
+            self._stop_ev.wait(2.5)
+            return
+
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, float(max(12, self.fps)))
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self._active_is_color = True
+            self._active_torch_supported = False
+            ready_emitted = False
+
+            while not self._stop_ev.is_set():
+                ok, bgr = cap.read()
+                if not ok or bgr is None or bgr.size == 0:
+                    if not ready_emitted:
+                        self._emit_status(f"{label} 读取画面失败，重连中...", False)
+                    break
+
+                now_mono = time.monotonic()
+                min_gap = (1.0 / max(1.0, self._effective_fps)) - 0.008
+                if self._last_dispatch_ts > 0.0 and (now_mono - self._last_dispatch_ts) < min_gap:
+                    self._stop_ev.wait(0.015)
+                    continue
+                self._last_dispatch_ts = now_mono
+
+                h, w = bgr.shape[:2]
+                if w > 800:
+                    new_w = 640
+                    new_h = max(120, int(round(h * (new_w / float(w)))))
+                    bgr = cv2.resize(bgr, (new_w, new_h), interpolation=cv2.INTER_AREA)
+                    h, w = bgr.shape[:2]
+
+                if not ready_emitted:
+                    ready_emitted = True
+                    self._emit_status(f"{label}已就绪 · {w}x{h} RGB", True)
+
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                mean10 = int(round(float(np.mean(gray)) * 4.0))
+                frame = IrFrame(
+                    gray=gray,
+                    enhanced=gray,
+                    width=w,
+                    height=h,
+                    is_shared=False,
+                    bit_depth=8,
+                    raw_mean10=mean10,
+                    timestamp=now_mono,
+                    bgr=bgr,
+                    is_color=True,
+                    torch_supported=False,
+                )
+                with self._latest_lock:
+                    self._latest = frame
+                if self.on_frame:
+                    try:
+                        self.on_frame(frame)
+                    except Exception:
+                        pass
+        finally:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
     def _run_loop(self) -> None:
         bit_map = {1: 8, 2: 10, 3: 12, 4: 16}
         while not self._stop_ev.is_set():
-            if not self.exe_path.is_file():
-                build_script = APP_DIR / "scripts" / "build_native.ps1"
-                if build_script.is_file():
-                    self._emit_status("首次启动：正在编译红外采集组件...", False)
-                    try:
-                        subprocess.run(
-                            ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(build_script)],
-                            capture_output=True,
-                            timeout=30,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-                        )
-                    except Exception:
-                        pass
-            if not self.exe_path.is_file():
+            if self._source_mode == "opencv":
+                self._run_opencv_loop(self._device_id)
+                if not self._stop_ev.is_set():
+                    self._stop_ev.wait(1.8)
+                continue
+
+            if not self._ensure_native_exe():
+                if self._source_mode == "auto":
+                    self._run_opencv_loop("0")
+                    if not self._stop_ev.is_set():
+                        self._stop_ev.wait(1.8)
+                    continue
                 self._emit_status(f"缺少底层采集组件：{self.exe_path.name}（请运行 scripts\\build_native.ps1）", False)
                 self._stop_ev.wait(3.0)
                 continue
 
             capture_fps = max(12, int(self.fps))
-            cmd = [str(self.exe_path), "--fps", str(capture_fps), "--torch", str(self._torch_percent)]
+            cmd = [
+                str(self.exe_path),
+                "--fps",
+                str(capture_fps),
+                "--kind",
+                self._source_mode,
+                "--torch",
+                str(self._torch_percent),
+            ]
+            if self._device_id:
+                cmd.extend(["--device", self._device_id])
             if not self.deflicker:
                 cmd.append("--no-deflicker")
 
@@ -234,7 +432,7 @@ class IrCameraBridge:
                     creationflags=creationflags,
                 )
             except Exception as e:
-                self._emit_status(f"启动红外采集失败：{e}", False)
+                self._emit_status(f"启动采集组件失败：{e}", False)
                 self._stop_ev.wait(2.0)
                 continue
 
@@ -244,7 +442,7 @@ class IrCameraBridge:
                 self._kill_proc()
                 break
 
-            err_lines = []
+            err_lines: List[str] = []
 
             def read_stderr(p=proc):
                 try:
@@ -253,17 +451,23 @@ class IrCameraBridge:
                         if line:
                             err_lines.append(line)
                             if line.startswith("READY:"):
-                                import re as _re
-                                m_fmt = _re.search(r"format=(\d+x\d+)", line)
-                                m_mode = _re.search(r"mode=(\w+)", line)
+                                m_fmt = re.search(r"format=(\d+x\d+)", line)
+                                m_mode = re.search(r"mode=(\w+)", line)
+                                m_kind = re.search(r"kind=(\w+)", line)
+                                m_torch = re.search(r"torch=(\d+)", line)
                                 dim = m_fmt.group(1) if m_fmt else "640x480"
+                                is_col = bool(m_kind and m_kind.group(1) == "color")
+                                self._active_is_color = is_col
+                                self._active_torch_supported = bool(m_torch and m_torch.group(1) == "1")
                                 shared_tag = "（共享）" if (m_mode and m_mode.group(1) == "SharedReadOnly") else ""
-                                self._emit_status(f"红外镜头已就绪 · {dim}{shared_tag}", True)
+                                kind_lbl = "彩色镜头" if is_col else "红外镜头"
+                                self._emit_status(f"{kind_lbl}已就绪 · {dim}{shared_tag}", True)
                 except Exception:
                     pass
 
             threading.Thread(target=read_stderr, daemon=True).start()
 
+            got_any_frame = False
             try:
                 while not self._stop_ev.is_set():
                     hdr = self._read_exact(proc.stdout, 20)
@@ -272,16 +476,31 @@ class IrCameraBridge:
                     magic, w, h, flags, mean10 = struct.unpack("<4sIIII", hdr)
                     if magic != b"IRF1" or w == 0 or h == 0 or w > 4096 or h > 4096:
                         break
-                    payload = self._read_exact(proc.stdout, w * h)
+                    is_color = bool(flags & 16)
+                    torch_sup = bool(flags & 32)
+                    nbytes = w * h * (3 if is_color else 1)
+                    payload = self._read_exact(proc.stdout, nbytes)
                     if payload is None:
                         break
+                    got_any_frame = True
+                    self._active_is_color = is_color
+                    self._active_torch_supported = torch_sup
+
                     now_mono = time.monotonic()
                     min_gap = (1.0 / max(1.0, self._effective_fps)) - 0.008
                     if self._last_dispatch_ts > 0.0 and (now_mono - self._last_dispatch_ts) < min_gap:
                         continue
                     self._last_dispatch_ts = now_mono
-                    gray = np.frombuffer(payload, dtype=np.uint8).reshape((h, w)).copy()
-                    enhanced = self._clahe.apply(gray)
+
+                    if is_color:
+                        bgr = np.frombuffer(payload, dtype=np.uint8).reshape((h, w, 3)).copy()
+                        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                        enhanced = gray
+                    else:
+                        bgr = None
+                        gray = np.frombuffer(payload, dtype=np.uint8).reshape((h, w)).copy()
+                        enhanced = self._clahe.apply(gray)
+
                     frame = IrFrame(
                         gray=gray,
                         enhanced=enhanced,
@@ -291,6 +510,9 @@ class IrCameraBridge:
                         bit_depth=bit_map.get((flags >> 1) & 7, 8),
                         raw_mean10=int(mean10),
                         timestamp=now_mono,
+                        bgr=bgr,
+                        is_color=is_color,
+                        torch_supported=torch_sup,
                     )
                     with self._latest_lock:
                         self._latest = frame
@@ -300,9 +522,17 @@ class IrCameraBridge:
                         except Exception:
                             pass
             finally:
+                exit_rc = proc.poll()
                 self._kill_proc()
 
             if not self._stop_ev.is_set():
+                # Auto fallback to OpenCV DirectShow if WinRT found zero cameras (e.g., virtual cam only PC)
+                if self._source_mode == "auto" and not got_any_frame and exit_rc == 2:
+                    self._emit_status("未检测到 WinRT 镜头，自动尝试通用/虚拟摄像头...", False)
+                    self._run_opencv_loop("0")
+                    if not self._stop_ev.is_set():
+                        self._stop_ev.wait(1.8)
+                    continue
                 reason = err_lines[-1] if err_lines else "采集流中断"
                 self._emit_status(f"摄像头重连中（{reason}）...", False)
                 self._stop_ev.wait(1.8)

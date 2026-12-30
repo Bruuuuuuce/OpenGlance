@@ -127,19 +127,19 @@ class VisionEngine:
                 except Exception:
                     pass
 
-    def enroll_owner_from_frame(self, enhanced_gray: np.ndarray, replace: bool = False) -> Tuple[bool, str, int]:
-        """Extract SFace embedding from the largest face in an IR frame and store as owner."""
+    def enroll_owner_from_frame(self, frame_img: np.ndarray, replace: bool = False) -> Tuple[bool, str, int]:
+        """Extract SFace embedding from the largest face in an IR or RGB frame and store as owner."""
         if self._recognizer is None:
             return False, "未加载 SFace 模型，无法录入人脸", self.owner_sample_count
 
-        bgr = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2BGR)
+        bgr = frame_img if (frame_img.ndim == 3 and frame_img.shape[2] == 3) else cv2.cvtColor(frame_img, cv2.COLOR_GRAY2BGR)
         h, w = bgr.shape[:2]
         with self._lock:
             self._ensure_input_size(w, h)
             self._detector.setScoreThreshold(0.55)
             _, raw_faces = self._detector.detect(bgr)
             if raw_faces is None or len(raw_faces) == 0:
-                return False, "当前画面未检测到人脸，请正对红外摄像头", self.owner_sample_count
+                return False, "当前画面未检测到人脸，请正对摄像头", self.owner_sample_count
             if len(raw_faces) > 1:
                 return False, "画面中检测到多张人脸，请确保只有您本人在镜头前", self.owner_sample_count
 
@@ -222,10 +222,14 @@ class VisionEngine:
         cfg: AppConfig,
         timestamp: float,
         preview_active: bool = False,
+        bgr_frame: Optional[np.ndarray] = None,
     ) -> VisionResult:
         t0 = cv2.getTickCount()
-        h, w = enhanced_gray.shape[:2]
-        bgr = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2BGR)
+        if bgr_frame is not None and bgr_frame.ndim == 3 and bgr_frame.shape[2] == 3:
+            bgr = bgr_frame
+        else:
+            bgr = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2BGR)
+        h, w = bgr.shape[:2]
 
         # Optional 320x240 downscaled YuNet detection (~65% less YuNet CPU);
         # 3D pose & SFace still crop from full native 640x480 bgr!
@@ -479,13 +483,14 @@ class VisionEngine:
 
 
 def render_annotated_preview(
-    gray: np.ndarray,
+    image: np.ndarray,
     vision: VisionResult,
     cfg: AppConfig,
     mirror: bool = True,
 ) -> np.ndarray:
-    """Render annotated BGR preview image (supports mirroring cleanly)."""
-    bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    """Render annotated BGR preview image for both grayscale IR and color RGB frames."""
+    is_color = (image.ndim == 3 and image.shape[2] == 3)
+    bgr = image.copy() if is_color else cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
     h, w = bgr.shape[:2]
     if mirror:
         bgr = cv2.flip(bgr, 1)
@@ -527,7 +532,8 @@ def render_annotated_preview(
         cv2.putText(bgr, tag, (x1, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 0, 0), 3, cv2.LINE_AA)
         cv2.putText(bgr, tag, (x1, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.50, color, 1, cv2.LINE_AA)
 
-    hud = f"{w}x{h} 10-bit IR | Faces:{len(vision.faces)} | {vision.inference_ms:.1f}ms"
+    mode_tag = "RGB" if is_color else "10-bit IR"
+    hud = f"{w}x{h} {mode_tag} | Faces:{len(vision.faces)} | {vision.inference_ms:.1f}ms"
     cv2.putText(bgr, hud, (10, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 0, 0), 3, cv2.LINE_AA)
     cv2.putText(bgr, hud, (10, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (210, 220, 220), 1, cv2.LINE_AA)
     return bgr

@@ -1,6 +1,6 @@
 # OpenGlance
 
-**An open-source, ultra-low-CPU spatial awareness, 3D head-pose Smart Display, and screen shield utility powered by your laptop's built-in Windows Hello IR camera.**
+**An open-source, ultra-low-CPU spatial awareness, 3D head-pose Smart Display, and screen shield utility for Windows — supporting Windows Hello IR cameras, standard RGB/USB webcams, and virtual cameras.**
 
 English | [简体中文](README.zh-CN.md)
 
@@ -12,16 +12,16 @@ English | [简体中文](README.zh-CN.md)
 
 ## Why OpenGlance?
 
-Modern laptops ship with dedicated **Windows Hello 850nm/940nm infrared cameras** that sit idle 99.9% of the day. OEM utilities (such as Glance by Mirametrix) are often OEM-locked, suffer from IR strobe flicker on newer camera modules, or conflict with Windows Hello passkeys.
+Modern laptops ship with dedicated **Windows Hello 850nm/940nm infrared cameras** that sit idle 99.9% of the day, while desktop PCs and older laptops rely on standard **RGB / USB webcams** or virtual cameras (OBS, DroidCam, Camo). OEM utilities (such as Glance by Mirametrix) are often OEM-locked, suffer from IR strobe flicker on newer modules, or conflict with Windows Hello passkeys.
 
-**OpenGlance** unlocks your Windows Hello IR sensor directly via Windows Media Foundation (`WinRT MediaFrameReader`) and turns it into a **< 1.5% CPU**, privacy-first, extensible desktop awareness engine — running 100% locally on your machine.
+**OpenGlance** natively drives both **Windows Hello IR sensors** and **regular RGB / USB / DirectShow virtual cameras** via `WinRT MediaFrameReader` + OpenCV fallback, delivering a **< 1.5% CPU**, privacy-first, extensible desktop awareness engine — running 100% locally on your machine.
 
 ### Key Highlights
 
-- **Native 10-bit WinRT IR Capture (`IrCapture.cs`)**
-  - Automatically selects the highest available infrared stream (e.g. `640×480` 10-bit raw IR over YUY2/Gray16).
-  - **Highlight-aware deadband Auto Exposure (AE)** + **Log-HDR tone mapping** — eliminates close-range IR forehead blowout without exposure hunting or flicker.
-  - **Live IR illuminator dimming (`0–100%`)** with active PWM remapping for Realtek DMFT modules (no stream restart).
+- **Universal Multi-Camera Capture (`IrCapture.cs` + `camera_bridge.py`)**
+  - **Auto IR-first with seamless RGB fallback**: Prefers Windows Hello 10-bit Infrared (`640×480` over YUY2/Gray16) for pitch-black low-light sensing, and automatically falls back to built-in/USB **WinRT Color** or **DirectShow / virtual cameras** (OBS Virtual Camera, DroidCam, Camo, Iriun) when no IR hardware is present.
+  - **Live Camera Switcher**: Pick any detected IR, Color, or DirectShow camera directly inside **「预览与校准」**; IR-only controls (illuminator slider & Windows Hello Passkey handoff) automatically adapt when running on a standard RGB webcam.
+  - **IR Image Pipeline**: **Highlight-aware deadband Auto Exposure (AE)** + **Log-HDR tone mapping** + **Live IR illuminator dimming (`0–100%`)** with active PWM remapping for Realtek DMFT modules (no stream restart).
 - **Zero-Conflict Windows Hello Auto-Handoff**
   - **Lock Screen & Sleep**: `WTSRegisterSessionNotification` + `WM_POWERBROADCAST` + secure-desktop watchdog release the IR sensor instantly so Windows Hello Face unlock works natively.
   - **Passkeys / Edge Passwords / UAC**: Event-driven `SetWinEventHook` (`0%` CPU) detects `CredentialUIBroker` (`Credential Dialog Xaml Host`) within milliseconds, sends `FASTQUIT` to release exclusive sensor control before `WbioSrvc` opens the camera, and automatically resumes monitoring once authentication finishes.
@@ -46,7 +46,7 @@ Modern laptops ship with dedicated **Windows Hello 850nm/940nm infrared cameras*
 
 ```mermaid
 flowchart LR
-    IR["Windows Hello IR Camera\n(WinRT MediaFrameReader)"] --> Native["native/IrCapture.exe\n10-bit AE + Log-HDR + Live Torch"]
+    IR["Windows Hello IR / RGB Webcam\n(WinRT + DirectShow Virtual Cam)"] --> Native["native/IrCapture.exe / OpenCV\n10-bit IR AE+HDR or BGR24 RGB"]
     Native -->|"Binary Pipe (IRF1)"| Bridge["openglance/camera_bridge.py\nAdaptive FPS + Mild CLAHE"]
     Bridge --> Vision["openglance/vision_engine.py\nYuNet + SFace"]
     Vision --> Pose["openglance/head_pose.py\n478-pt 3D SQPNP + 6DRepNet-MNv2\n+ Adaptive Kalman"]
@@ -61,7 +61,8 @@ flowchart LR
 
 ## Requirements
 
-- **OS**: Windows 10 (1903+) or Windows 11 (x64) with a built-in or USB Windows Hello Infrared camera.
+- **OS**: Windows 10 (1903+) or Windows 11 (x64).
+- **Camera**: Any **Windows Hello Infrared camera** (recommended for dark-room & invisible sensing), **built-in/USB RGB webcam**, or **DirectShow virtual camera** (OBS, DroidCam, Camo, etc.).
 - **Python**: Python 3.10 – 3.12.
 - **Build Tools**: **None required** — `scripts/build_native.ps1` compiles `native/IrCapture.cs` using the `.NET Framework 4.x` compiler built into every Windows 10/11 installation.
 

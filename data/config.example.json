@@ -4,6 +4,8 @@
   "minimize_to_tray": true,
   "start_minimized": false,
   "camera": {
+    "source_mode": "auto",
+    "device_id": "",
     "fps": 12,
     "mirror_preview": true,
     "face_score_threshold": 0.62,

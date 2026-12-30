@@ -5,7 +5,8 @@ from unittest import mock
 
 import numpy as np
 
-from openglance.config import AppConfig
+from openglance.camera_bridge import CameraFrame, IrCameraBridge
+from openglance.config import AppConfig, MODELS_DIR
 from openglance.head_pose import AdaptivePoseKalman
 from openglance.notifier import (
     DEFAULT_NOTIFICATION_CHANNELS,
@@ -15,6 +16,7 @@ from openglance.notifier import (
     register_notification_channel,
 )
 from openglance.pad_battery import PadBatteryMonitor, PadBatteryStatus, _parse_dumpsys_battery
+from openglance.vision_engine import DetectedFace, VisionEngine, VisionResult, render_annotated_preview
 
 
 class TestConfigSanitization(unittest.TestCase):
@@ -32,11 +34,19 @@ class TestConfigSanitization(unittest.TestCase):
         d = cfg.to_dict()
         d["camera"]["ir_torch_percent"] = 999
         d["camera"]["head_pose_mode"] = "invalid_mode"
+        d["camera"]["source_mode"] = "invalid_source"
+        d["camera"]["device_id"] = "  0  "
         d["pad_battery"]["low_threshold_percent"] = 1
         loaded = AppConfig.from_dict(d)
         self.assertEqual(loaded.camera.ir_torch_percent, 100)
         self.assertEqual(loaded.camera.head_pose_mode, "auto")
+        self.assertEqual(loaded.camera.source_mode, "auto")
+        self.assertEqual(loaded.camera.device_id, "0")
         self.assertEqual(loaded.pad_battery.low_threshold_percent, 5)
+
+        for mode in ("auto", "ir", "color", "opencv"):
+            d["camera"]["source_mode"] = mode
+            self.assertEqual(AppConfig.from_dict(d).camera.source_mode, mode)
 
 
 class TestAdaptivePoseKalman(unittest.TestCase):
@@ -128,6 +138,87 @@ class TestNotificationExtensibility(unittest.TestCase):
         names = [c.name for c in DEFAULT_NOTIFICATION_CHANNELS]
         self.assertIn("_unit_test_dummy", names)
         DEFAULT_NOTIFICATION_CHANNELS[:] = [c for c in DEFAULT_NOTIFICATION_CHANNELS if c.name != "_unit_test_dummy"]
+
+
+class TestMultiCameraSupport(unittest.TestCase):
+    def test_render_annotated_preview_supports_ir_and_rgb(self) -> None:
+        cfg = AppConfig()
+        face = DetectedFace(
+            bbox=(40, 30, 50, 60),
+            landmarks=np.array(
+                [[52, 48], [76, 48], [64, 62], [55, 76], [73, 76]],
+                dtype=np.float32,
+            ),
+            score=0.95,
+            yaw_deg=4.0,
+            pitch_deg=-1.0,
+            area=3000.0,
+            center_x=65.0,
+            center_y=60.0,
+            raw_row=np.zeros(15, dtype=np.float32),
+            role="primary",
+        )
+        vis = VisionResult(
+            timestamp=1.0,
+            width=160,
+            height=120,
+            faces=[face],
+            primary_face=face,
+            user_present=True,
+            inference_ms=5.2,
+        )
+
+        gray = np.full((120, 160), 100, dtype=np.uint8)
+        out_ir = render_annotated_preview(gray, vis, cfg, mirror=True)
+        self.assertEqual(out_ir.shape, (120, 160, 3))
+        self.assertEqual(out_ir.dtype, np.uint8)
+
+        bgr = np.zeros((120, 160, 3), dtype=np.uint8)
+        bgr[:, :, 2] = 180  # distinct red channel
+        out_rgb = render_annotated_preview(bgr, vis, cfg, mirror=True)
+        self.assertEqual(out_rgb.shape, (120, 160, 3))
+        self.assertEqual(out_rgb.dtype, np.uint8)
+        # Background pixels must preserve color channels rather than collapsing to grayscale
+        self.assertGreater(int(out_rgb[5, 5, 2]), 150)
+        self.assertLess(int(out_rgb[5, 5, 0]), 20)
+
+    def test_camera_frame_and_bridge_source_modes(self) -> None:
+        gray = np.zeros((60, 80), dtype=np.uint8)
+        bgr = np.zeros((60, 80, 3), dtype=np.uint8)
+        cf = CameraFrame(
+            gray=gray,
+            enhanced=gray,
+            width=80,
+            height=60,
+            is_shared=False,
+            bit_depth=8,
+            raw_mean10=512,
+            timestamp=1.0,
+            bgr=bgr,
+            is_color=True,
+            torch_supported=False,
+        )
+        self.assertTrue(cf.is_color)
+        self.assertFalse(cf.torch_supported)
+
+        bridge = IrCameraBridge(source_mode="color", device_id="cam0")
+        self.assertEqual(bridge.source_mode, "color")
+        self.assertEqual(bridge.device_id, "cam0")
+        bridge.set_source("opencv", "0")
+        self.assertEqual(bridge.source_mode, "opencv")
+        self.assertEqual(bridge.device_id, "0")
+
+    def test_vision_engine_processes_rgb_bgr_frame_when_models_present(self) -> None:
+        if not (MODELS_DIR / "face_detection_yunet_2023mar.onnx").exists():
+            self.skipTest("ONNX models not downloaded in CI environment")
+        cfg = AppConfig()
+        ve = VisionEngine()
+        gray = np.full((240, 320), 110, dtype=np.uint8)
+        bgr = np.full((240, 320, 3), (80, 110, 140), dtype=np.uint8)
+        res = ve.process(gray, cfg, timestamp=1.0, preview_active=False, bgr_frame=bgr)
+        self.assertEqual(res.width, 320)
+        self.assertEqual(res.height, 240)
+        self.assertIsInstance(res.faces, list)
 
 
 if __name__ == "__main__":

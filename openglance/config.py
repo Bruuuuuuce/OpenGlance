@@ -133,6 +133,8 @@ class PadBatteryConfig:
 
 @dataclass
 class CameraConfig:
+    source_mode: str = "auto"  # auto | ir | color | opencv
+    device_id: str = ""  # WinRT group Id / display name, or OpenCV index ("0") / RTSP URL
     fps: int = 12
     mirror_preview: bool = True
     face_score_threshold: float = 0.62
@@ -181,6 +183,9 @@ class AppConfig:
             pa.trigger_scope = "away_only"
 
         cam = load_sub(CameraConfig, "camera")
+        if cam.source_mode not in ("auto", "ir", "color", "opencv"):
+            cam.source_mode = "auto"
+        cam.device_id = str(cam.device_id or "").strip()
         cam.fps = max(3, min(30, int(cam.fps)))
         cam.ir_torch_percent = max(0, min(100, int(cam.ir_torch_percent)))
         if cam.head_pose_mode not in ("auto", "fused", "pnp3d", "fast5pt"):

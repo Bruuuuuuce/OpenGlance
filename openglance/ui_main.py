@@ -13,7 +13,7 @@ import cv2
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import __app_name__
-from .camera_bridge import IrCameraBridge, IrFrame
+from .camera_bridge import IrCameraBridge, IrFrame, enumerate_cameras
 from .config import (
     CAPTURES_DIR,
     EVENTS_PATH,
@@ -267,6 +267,8 @@ class MainWindow(QtWidgets.QMainWindow):
             fps=self.cfg.camera.fps,
             deflicker=self.cfg.camera.deflicker,
             torch_percent=self.cfg.camera.ir_torch_percent,
+            source_mode=self.cfg.camera.source_mode,
+            device_id=self.cfg.camera.device_id,
             on_frame=self._on_camera_frame,
             on_status=lambda txt, ok: self.sig_camera_status.emit(txt, ok),
         )
@@ -423,7 +425,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_radar_title = QtWidgets.QLabel("初始化中...")
         self.lbl_radar_title.setObjectName("CardTitle")
         self.lbl_radar_title.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.lbl_radar_detail = QtWidgets.QLabel("正在连接红外镜头")
+        self.lbl_radar_detail = QtWidgets.QLabel("正在连接摄像头")
         self.lbl_radar_detail.setObjectName("CardSub")
         self.lbl_radar_detail.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.lbl_radar_detail.setWordWrap(True)
@@ -458,7 +460,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.lbl_pad_battery = QtWidgets.QLabel("平板电量：检测中...")
         self.lbl_pad_battery.setWordWrap(True)
-        self.lbl_cam_status = QtWidgets.QLabel("红外镜头启动中...")
+        self.lbl_cam_status = QtWidgets.QLabel("摄像头启动中...")
         self.lbl_cam_status.setWordWrap(True)
         lbl_hk = QtWidgets.QLabel("Ctrl+Alt+B 解除模糊 · Ctrl+Alt+P 暂停")
         lbl_hk.setObjectName("FieldHint")
@@ -1002,13 +1004,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
         t = QtWidgets.QLabel("预览与校准")
         t.setObjectName("PageTitle")
-        s = QtWidgets.QLabel("查看红外实时画面、录入本人面部特征，并校准多屏头部偏航角度。")
+        s = QtWidgets.QLabel("查看实时摄像头画面、切换红外或普通摄像头、录入本人面部特征，并校准多屏头部偏航角度。")
         s.setObjectName("PageSub")
         v.addWidget(t)
         v.addWidget(s)
 
-        card_pv, lpv = create_card("红外实时监测视图", "绿框=主用户 · 红框=注视画面 · 橙框=短时经过")
-        self.lbl_preview = QtWidgets.QLabel("等待红外画面...")
+        card_pv, lpv = create_card("实时监测视图", "绿框=主用户 · 红框=注视画面 · 橙框=短时经过")
+        self.lbl_preview = QtWidgets.QLabel("等待摄像头画面...")
         self.lbl_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview.setMinimumWidth(460)
         self.lbl_preview.setFixedHeight(340)
@@ -1031,6 +1033,22 @@ class MainWindow(QtWidgets.QMainWindow):
         h_pv_ctrl.addStretch(1)
         lpv.addLayout(h_pv_ctrl)
 
+        cam_src_wrap = QtWidgets.QWidget()
+        cam_src_wrap.setObjectName("RowWrap")
+        h_cam_src = QtWidgets.QHBoxLayout(cam_src_wrap)
+        h_cam_src.setContentsMargins(0, 0, 0, 0)
+        h_cam_src.setSpacing(8)
+        self.cb_cam_source = ModernComboBox()
+        self.cb_cam_source.setMinimumWidth(260)
+        btn_cam_refresh = QtWidgets.QPushButton("刷新")
+        btn_cam_refresh.setObjectName("SecondaryBtn")
+        btn_cam_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_cam_refresh.clicked.connect(self._refresh_camera_sources)
+        h_cam_src.addWidget(self.cb_cam_source)
+        h_cam_src.addWidget(btn_cam_refresh)
+        lpv.addWidget(row_widget("摄像头来源", cam_src_wrap, "支持 Windows Hello 红外、普通 RGB / USB 与虚拟摄像头"))
+        self._populate_camera_sources()
+
         torch_wrap = QtWidgets.QWidget()
         torch_wrap.setObjectName("RowWrap")
         h_torch = QtWidgets.QHBoxLayout(torch_wrap)
@@ -1048,7 +1066,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_ir_torch_val.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         h_torch.addWidget(self.sl_ir_torch)
         h_torch.addWidget(self.lbl_ir_torch_val)
-        lpv.addWidget(row_widget("红外补光灯强度", torch_wrap, "实时调节红外 LED 亮度，0% 关闭"))
+        self.row_ir_torch = row_widget("红外补光灯强度", torch_wrap, "实时调节红外 LED 亮度，0% 关闭")
+        lpv.addWidget(self.row_ir_torch)
         v.addWidget(card_pv)
 
         card_own, lown = create_card(
@@ -1283,11 +1302,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_hello_started(self, reason: str = "") -> None:
         """Instantly yield the IR camera when Windows Hello / Passkey prompt appears."""
+        if self._session_locked:
+            return
+        # Only infrared cameras conflict with Windows Hello biometric sensor; RGB cameras can stay active
+        if hasattr(self, "camera") and self.camera is not None and self.camera.active_is_color:
+            return
         now = time.monotonic()
         self._hello_started_at = now
         self._hello_resume_at = 0.0
-        if self._session_locked:
-            return
         was_active = self._hello_active
         self._hello_active = True
         self._latest_vision = None
@@ -1354,7 +1376,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_guard_int, self.cb_guard_mon,
             self.cb_smart_eff,
             self.cb_wm_mode, self.cb_adb_cam,
-            self.cb_cam_fps, self.cb_pose_mode,
+            self.cb_cam_source, self.cb_cam_fps, self.cb_pose_mode,
         ]:
             cb.currentIndexChanged.connect(self._save_ui_to_config)
 
@@ -1449,6 +1471,27 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.lbl_chain_hint.hide()
 
+    def _populate_camera_sources(self) -> None:
+        """Populate camera source combo with Auto + discovered WinRT IR/Color + DirectShow virtual cams."""
+        self.cb_cam_source.blockSignals(True)
+        try:
+            self.cb_cam_source.clear()
+            self.cb_cam_source.addItem("自动选择（优先红外，无红外自动切换普通镜头）", ("auto", ""))
+            for dev in enumerate_cameras():
+                self.cb_cam_source.addItem(dev.label, (dev.source_mode, dev.device_id))
+            cur_key = (self.cfg.camera.source_mode, self.cfg.camera.device_id)
+            idx = self.cb_cam_source.findData(cur_key)
+            if idx < 0 and cur_key != ("auto", ""):
+                self.cb_cam_source.addItem(f"[已保存] {cur_key[0]}: {cur_key[1] or '默认'}", cur_key)
+                idx = self.cb_cam_source.count() - 1
+            if idx >= 0:
+                self.cb_cam_source.setCurrentIndex(idx)
+        finally:
+            self.cb_cam_source.blockSignals(False)
+
+    def _refresh_camera_sources(self) -> None:
+        self._populate_camera_sources()
+
     def _set_combo_data(self, cb: QtWidgets.QComboBox, val) -> None:
         idx = cb.findData(val)
         if idx >= 0:
@@ -1534,8 +1577,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sw_bat_sound.setChecked(pb.notify_sound)
 
             self.sw_mirror.setChecked(c.camera.mirror_preview)
+            self._set_combo_data(self.cb_cam_source, (c.camera.source_mode, c.camera.device_id))
             self.sl_ir_torch.setValue(max(0, min(100, int(c.camera.ir_torch_percent))))
             self._update_ir_torch_label(self.sl_ir_torch.value())
+            self.row_ir_torch.setVisible(c.camera.source_mode not in ("color", "opencv"))
             fps_opt = c.camera.fps if c.camera.fps in (12, 8, 5) else 12
             self._set_combo_data(self.cb_cam_fps, fps_opt)
             self.sw_adaptive_fps.setChecked(c.camera.adaptive_fps)
@@ -1632,17 +1677,23 @@ class MainWindow(QtWidgets.QMainWindow):
         pb.notify_sound = self.sw_bat_sound.isChecked()
 
         c.camera.mirror_preview = self.sw_mirror.isChecked()
+        src_data = self.cb_cam_source.currentData()
+        if isinstance(src_data, tuple) and len(src_data) == 2:
+            c.camera.source_mode = str(src_data[0])
+            c.camera.device_id = str(src_data[1])
         c.camera.ir_torch_percent = max(0, min(100, int(self.sl_ir_torch.value())))
         c.camera.fps = int(self.cb_cam_fps.currentData() or 12)
         c.camera.adaptive_fps = self.sw_adaptive_fps.isChecked()
         c.camera.low_res_detect = self.sw_low_res_det.isChecked()
         c.camera.head_pose_mode = str(self.cb_pose_mode.currentData() or "auto")
         c.camera.sface_low_freq = self.sw_sface_low.isChecked()
+        self.row_ir_torch.setVisible(c.camera.source_mode not in ("color", "opencv"))
         if hasattr(self, "camera") and self.camera is not None:
             self.camera.fps = c.camera.fps
             if not c.camera.adaptive_fps:
                 self.camera.set_effective_fps(float(c.camera.fps))
                 self._last_eff_fps = float(c.camera.fps)
+            self.camera.set_source(c.camera.source_mode, c.camera.device_id)
         save_config(c)
         self._refresh_conditional_ui()
         self._apply_pad_battery_ui()
@@ -1688,6 +1739,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cfg,
             frame.timestamp,
             preview_active=self._preview_page_active,
+            bgr_frame=frame.bgr,
         )
         self.sig_vision_update.emit(frame, vision)
 
@@ -1702,7 +1754,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._fps_ts = now
 
         if self.isVisible() and self.pages.currentIndex() == 2:
-            ann = render_annotated_preview(frame.gray, vision, self.cfg, mirror=self.cfg.camera.mirror_preview)
+            self.row_ir_torch.setVisible((not frame.is_color) and (frame.torch_supported or self.cfg.camera.source_mode in ("auto", "ir")))
+            preview_src = frame.bgr if frame.bgr is not None else frame.gray
+            ann = render_annotated_preview(preview_src, vision, self.cfg, mirror=self.cfg.camera.mirror_preview)
             rgb = cv2.cvtColor(ann, cv2.COLOR_BGR2RGB)
             h, w, ch = rgb.shape
             qimg = QtGui.QImage(rgb.data, w, h, ch * w, QtGui.QImage.Format.Format_RGB888).copy()
@@ -1719,8 +1773,9 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             pix.setDevicePixelRatio(dpr)
             self.lbl_preview.setPixmap(pix)
+            lum_txt = "模式: 彩色 RGB" if frame.is_color else f"亮度: {frame.raw_mean10}/1023"
             self.lbl_fps_info.setText(
-                f"FPS: {self._measured_fps:.1f}  |  推理: {vision.inference_ms:.1f} ms  |  亮度: {frame.raw_mean10}/1023"
+                f"FPS: {self._measured_fps:.1f}  |  推理: {vision.inference_ms:.1f} ms  |  {lum_txt}"
             )
             backend_lbl = {
                 "fused": "3D-PnP+6DRepNet",
@@ -1763,7 +1818,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._on_session_unlocked("watchdog")
 
         # Backup Windows Hello / Passkey prompt check (catches missed events & guarantees clean auto-resume)
-        hello_now = self._hello_watcher.is_windows_hello_active()
+        hello_now = (not self.camera.active_is_color) and self._hello_watcher.is_windows_hello_active()
         if hello_now:
             if not self._hello_active or self.camera.is_running:
                 self._on_hello_started("watchdog")
@@ -1834,8 +1889,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.overlays.apply(st, self.cfg)
 
         if st.should_trigger_capture and self._latest_frame is not None and self._latest_vision is not None:
+            cap_src = self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced
             ann = render_annotated_preview(
-                self._latest_frame.enhanced,
+                cap_src,
                 self._latest_vision,
                 self.cfg,
                 mirror=self.cfg.camera.mirror_preview,
@@ -1976,9 +2032,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _enroll_owner(self) -> None:
         if self._latest_frame is None:
-            QtWidgets.QMessageBox.warning(self, "无法录入", "尚未收到红外摄像头画面，请确认监控处于启用状态。")
+            QtWidgets.QMessageBox.warning(self, "无法录入", "尚未收到摄像头画面，请确认感知处于启用状态。")
             return
-        ok, msg, _cnt = self.vision_engine.enroll_owner_from_frame(self._latest_frame.enhanced, replace=False)
+        src_img = self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced
+        ok, msg, _cnt = self.vision_engine.enroll_owner_from_frame(src_img, replace=False)
         self._update_owner_label()
         if ok:
             append_event("owner_enroll", msg)
@@ -2057,9 +2114,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_fs_test.setText("正在测试飞书图文推送..." if has_img_creds else "正在测试飞书状态卡片...")
         img_paths = []
         if has_img_creds and self._latest_frame is not None:
-            tmp_p = CAPTURES_DIR / "test_ir_preview.jpg"
+            tmp_p = CAPTURES_DIR / "test_camera_preview.jpg"
             CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(tmp_p), self._latest_frame.enhanced)
+            img_src = self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced
+            cv2.imwrite(str(tmp_p), img_src)
             img_paths.append(str(tmp_p))
 
         def work():
@@ -2095,10 +2153,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _simulate_full_capture(self) -> None:
         self._save_ui_to_config()
         self.lbl_sim_test.setText("已触发一次完整记录与通知流程，请查看事件日志...")
-        gray = self._latest_frame.enhanced if self._latest_frame is not None else None
+        cap_src = (
+            (self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced)
+            if self._latest_frame is not None
+            else None
+        )
         ann = (
-            render_annotated_preview(gray, self._latest_vision, self.cfg, mirror=self.cfg.camera.mirror_preview)
-            if (gray is not None and self._latest_vision is not None)
+            render_annotated_preview(cap_src, self._latest_vision, self.cfg, mirror=self.cfg.camera.mirror_preview)
+            if (cap_src is not None and self._latest_vision is not None)
             else None
         )
         started = self.notifier.trigger_stranger_capture(
@@ -2106,7 +2168,7 @@ class MainWindow(QtWidgets.QMainWindow):
             float(self.cfg.stranger_capture.trigger_seconds),
             "模拟测试",
             2,
-            gray,
+            cap_src,
             ann,
         )
         if not started:

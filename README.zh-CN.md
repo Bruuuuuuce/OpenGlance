@@ -1,6 +1,6 @@
 # OpenGlance
 
-**基于 Windows Hello 红外摄像头的开源低功耗空间感知、多屏智显与屏幕保护工具。**
+**开源低功耗 Windows 空间感知、3D 多屏智显与屏幕防护工具——同时支持 Windows Hello 红外镜头、普通 RGB/USB 摄像头与虚拟摄像头。**
 
 [English](README.md) | 简体中文
 
@@ -12,18 +12,18 @@
 
 ## 项目简介
 
-大多数现代 Windows 笔记本都配备了独立的 **Windows Hello 红外摄像头**，但除了开机解锁外 99% 的时间都处于闲置状态；而部分品牌自带的 Glance 工具存在机型绑定、新红外模组频繁闪烁或与通行密钥冲突等问题。
+大多数现代 Windows 笔记本都配备了独立的 **Windows Hello 红外摄像头**，但除了开机解锁外 99% 的时间都处于闲置状态；而台式机或无红外模块的设备通常只有普通 **RGB / USB 摄像头** 或手机虚拟摄像头（OBS / DroidCam / Camo）。部分品牌自带的 Glance 工具存在机型绑定、新红外模组频繁闪烁或与通行密钥冲突等问题。
 
-**OpenGlance** 通过原生 Windows Media Foundation（`WinRT MediaFrameReader`）直接驱动红外镜头，在 **`< 1.5%` 后台 CPU** 占用下提供高精准 3D 头部姿态感知、多屏注意力切换、屏幕防窥保护、Windows Hello 毫秒级自动让权与可扩展告警联动，全部视觉推理 **100% 本地离线完成**。
+**OpenGlance** 通过原生 `WinRT MediaFrameReader` + DirectShow/OpenCV 统一驱动**红外与普通彩色镜头**（自动优先红外，无红外自动回退彩色镜头），在 **`< 1.5%` 后台 CPU** 占用下提供高精准 3D 头部姿态感知、多屏注意力切换、屏幕防窥保护、Windows Hello 毫秒级自动让权与可扩展告警联动，全部视觉推理 **100% 本地离线完成**。
 
 ---
 
 ## 核心特性
 
-- **原生 10-bit 红外采集与图像增强（`native/IrCapture.cs`）**
-  - 自动协商最高分辨率红外流（如 `640×480` 10-bit IR），不依赖 DirectShow。
-  - **带死区的高光保护自动曝光（AE） + Log-HDR 色调映射**：消除近距离人脸过曝与暗部雪花，稳态零闪烁。
-  - **红外补光灯实时无极调光（`0%–100%`）**：针对 Realtek DMFT 模组做了有效 PWM 区间重映射，拖动滑块即时生效、不重启镜头。
+- **全镜头兼容采集（`native/IrCapture.cs` + `camera_bridge.py`）**
+  - **自动优先红外 + 无缝回退普通镜头**：有 Windows Hello 红外摄像头时自动以最高分辨率（如 `640×480` 10-bit IR）暗光无感运行；无红外硬件时自动切换内置/外接 **WinRT 彩色 RGB 镜头**或 **DirectShow / 虚拟摄像头**（OBS Virtual Camera、DroidCam、Camo、Iriun 等）。
+  - **界面实时切换摄像头**：在「**预览与校准**」中可随时下拉选择不同红外/彩色/虚拟镜头；切到普通彩色镜头时自动隐藏红外补光灯滑块，且不触发 Windows Hello 通行密钥让权暂停。
+  - **红外专项画质增强**：**带死区的高光保护自动曝光（AE） + Log-HDR 色调映射**消除近距离过曝与闪烁；**红外补光灯实时无极调光（`0%–100%`）**针对 Realtek DMFT 模组重映射有效 PWM 区间，拖动即时生效不重启镜头。
 - **Windows Hello 零冲突自动让权**
   - **锁屏与休眠**：`WTSRegisterSessionNotification` + `WM_POWERBROADCAST` + 安全桌面看门狗即时释放红外镜头，原生支持锁屏刷脸解锁。
   - **通行密钥 / Edge 密码验证 / 生物认证弹窗**：基于 Win32 `SetWinEventHook`（`0%` CPU）在 `CredentialUIBroker`（`Credential Dialog Xaml Host`）创建瞬间通过 `FASTQUIT` 释放独占镜头，验证结束后自动恢复监测，无需手动暂停。
@@ -45,7 +45,8 @@
 
 ## 运行环境
 
-- **操作系统**：Windows 10（1903+）或 Windows 11（64 位），配备内置或外接 Windows Hello 红外摄像头。
+- **操作系统**：Windows 10（1903+）或 Windows 11（64 位）。
+- **摄像头**：支持 **Windows Hello 红外摄像头**（推荐，支持全黑暗光无感检测）、**内置/外接普通 RGB/USB 摄像头**，或 **OBS / DroidCam / Camo 等虚拟摄像头**。
 - **Python**：Python 3.10 – 3.12。
 - **编译环境**：**无需安装 Visual Studio**，`scripts/build_native.ps1` 直接调用 Windows 自带的 `.NET Framework 4.x csc.exe` 编译 `native/IrCapture.exe`。
 

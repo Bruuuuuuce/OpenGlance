@@ -88,7 +88,13 @@ class StrangerCaptureConfig:
     away_confirm_sec: int = 5
     trigger_seconds: float = 3.0
     cooldown_seconds: int = 60
-    save_local_ir_snapshot: bool = True
+    save_local_ir_snapshot: bool = True  # Save current monitoring camera snapshot (IR or RGB)
+    local_snapshot_style: str = "marked"  # marked | raw | both
+    # Optional on-demand secondary local RGB / USB camera high-res capture (zero external hardware)
+    local_rgb_capture_enabled: bool = False
+    local_rgb_device: str = "auto"  # auto | color:<id> | opencv:<idx_or_url>
+    local_rgb_warmup_ms: int = 800
+    local_rgb_burst_count: int = 1
     # Optional ADB / external camera capture hook
     adb_capture_enabled: bool = False
     adb_script_path: str = ""
@@ -195,6 +201,13 @@ class AppConfig:
         pb.low_threshold_percent = max(5, min(80, int(pb.low_threshold_percent)))
         pb.repeat_interval_min = max(5, min(1440, int(pb.repeat_interval_min)))
 
+        sc = load_sub(StrangerCaptureConfig, "stranger_capture")
+        if sc.local_snapshot_style not in ("marked", "raw", "both"):
+            sc.local_snapshot_style = "marked"
+        sc.local_rgb_device = str(sc.local_rgb_device or "auto").strip() or "auto"
+        sc.local_rgb_warmup_ms = max(200, min(4000, int(sc.local_rgb_warmup_ms)))
+        sc.local_rgb_burst_count = max(1, min(3, int(sc.local_rgb_burst_count)))
+
         return cls(
             master_enabled=bool(data.get("master_enabled", True)),
             theme=str(data.get("theme", "system")) if data.get("theme") in ("system", "dark", "light") else "system",
@@ -206,7 +219,7 @@ class AppConfig:
             privacy_guard=load_sub(PrivacyGuardConfig, "privacy_guard"),
             smart_display=load_sub(SmartDisplayConfig, "smart_display"),
             watermark=load_sub(WatermarkConfig, "watermark"),
-            stranger_capture=load_sub(StrangerCaptureConfig, "stranger_capture"),
+            stranger_capture=sc,
             pad_battery=pb,
         )
 

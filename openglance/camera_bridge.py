@@ -7,8 +7,9 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -536,3 +537,178 @@ class IrCameraBridge:
                 reason = err_lines[-1] if err_lines else "采集流中断"
                 self._emit_status(f"摄像头重连中（{reason}）...", False)
                 self._stop_ev.wait(1.8)
+
+
+def _read_exact_stream(stream, n: int) -> Optional[bytes]:
+    if stream is None:
+        return None
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = stream.read(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def capture_local_rgb_photos(
+    out_dir: Path,
+    device_spec: str = "auto",
+    warmup_ms: int = 800,
+    burst_count: int = 1,
+    exe_path: Path = NATIVE_EXE,
+) -> Tuple[bool, List[str], str]:
+    """On-demand high-resolution capture using a local Color RGB / USB / DirectShow camera.
+
+    Opens the camera briefly, waits for AE/AWB convergence, saves 1..3 high-res JPEGs,
+    and immediately closes the sensor so the webcam LED turns back off.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    spec = str(device_spec or "auto").strip()
+    warm = max(200, min(4000, int(warmup_ms)))
+    count = max(1, min(3, int(burst_count)))
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    # Path 1: Explicit OpenCV DirectShow / RTSP target ("opencv:0", "opencv:1", "opencv:rtsp://...")
+    if spec.lower().startswith("opencv:"):
+        target = spec.split(":", 1)[1].strip() or "0"
+        return _capture_rgb_via_opencv(out_dir, target, warm, count, ts)
+
+    # Path 2: Native WinRT Color camera ("auto" or "color:<device_id>")
+    if not exe_path.is_file():
+        if spec == "auto":
+            return _capture_rgb_via_opencv(out_dir, "0", warm, count, ts)
+        return False, [], f"找不到原生采集程序：{exe_path.name}"
+
+    dev_id = spec.split(":", 1)[1].strip() if spec.lower().startswith("color:") else ""
+    cmd = [
+        str(exe_path),
+        "--kind", "color",
+        "--target-width", "1920",
+        "--warmup-ms", str(warm),
+        "--max-frames", str(count),
+        "--fps", "2.5",
+    ]
+    if dev_id:
+        cmd.extend(["--device", dev_id])
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    err_lines: List[str] = []
+    saved: List[str] = []
+    last_wh = (0, 0)
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+            creationflags=creationflags,
+        )
+    except Exception as e:
+        return False, [], f"启动本机彩照采集失败：{e}"
+
+    def _drain_err() -> None:
+        if proc.stderr is None:
+            return
+        try:
+            for raw in iter(proc.stderr.readline, b""):
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line:
+                    err_lines.append(line)
+        except Exception:
+            pass
+
+    t_err = threading.Thread(target=_drain_err, daemon=True)
+    t_err.start()
+
+    try:
+        for idx in range(count):
+            hdr = _read_exact_stream(proc.stdout, 20)
+            if hdr is None:
+                break
+            magic, w, h, flags, _mean10 = struct.unpack("<4sIIII", hdr)
+            if magic != b"IRF1" or w == 0 or h == 0 or w > 4096 or h > 4096:
+                break
+            is_color = bool(flags & 16)
+            nbytes = w * h * (3 if is_color else 1)
+            payload = _read_exact_stream(proc.stdout, nbytes)
+            if payload is None:
+                break
+            if is_color:
+                img = np.frombuffer(payload, dtype=np.uint8).reshape((h, w, 3))
+            else:
+                img = np.frombuffer(payload, dtype=np.uint8).reshape((h, w))
+            suffix = f"_{idx + 1}" if count > 1 else ""
+            out_path = out_dir / f"rgb_capture_{ts}{suffix}.jpg"
+            if cv2.imwrite(str(out_path), img, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                saved.append(str(out_path))
+                last_wh = (w, h)
+    finally:
+        try:
+            proc.wait(timeout=4.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        t_err.join(timeout=0.5)
+
+    rc = proc.returncode
+    if saved:
+        return True, saved, f"本机高清彩照成功（{len(saved)}张 · {last_wh[0]}×{last_wh[1]}）"
+    if rc == 2:
+        return False, [], "未检测到可用的本机彩色 RGB 摄像头（如需使用虚拟镜头，请手动选择 DirectShow 设备）"
+    reason = err_lines[-1] if err_lines else f"exit={rc}"
+    return False, [], f"本机彩照抓拍失败：{reason}"
+
+
+def _capture_rgb_via_opencv(
+    out_dir: Path,
+    target: str,
+    warmup_ms: int,
+    burst_count: int,
+    ts: str,
+) -> Tuple[bool, List[str], str]:
+    src: object = int(target) if target.isdigit() else target
+    backend = cv2.CAP_DSHOW if isinstance(src, int) else cv2.CAP_ANY
+    cap = cv2.VideoCapture(src, backend)
+    if not cap.isOpened() and isinstance(src, int):
+        cap.release()
+        cap = cv2.VideoCapture(src)
+    if not cap.isOpened():
+        cap.release()
+        return False, [], f"无法打开本地/虚拟摄像头（{target}）"
+
+    saved: List[str] = []
+    last_wh = (0, 0)
+    try:
+        if isinstance(src, int):
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        t_end = time.monotonic() + (warmup_ms / 1000.0)
+        while time.monotonic() < t_end:
+            cap.read()
+            time.sleep(0.03)
+        for idx in range(burst_count):
+            if idx > 0:
+                gap_end = time.monotonic() + 0.40
+                while time.monotonic() < gap_end:
+                    cap.read()
+                    time.sleep(0.03)
+            ok, bgr = cap.read()
+            if not ok or bgr is None or bgr.size == 0:
+                continue
+            h, w = bgr.shape[:2]
+            suffix = f"_{idx + 1}" if burst_count > 1 else ""
+            out_path = out_dir / f"rgb_capture_{ts}{suffix}.jpg"
+            if cv2.imwrite(str(out_path), bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                saved.append(str(out_path))
+                last_wh = (w, h)
+    finally:
+        cap.release()
+
+    if saved:
+        return True, saved, f"本机彩照成功（{len(saved)}张 · {last_wh[0]}×{last_wh[1]}）"
+    return False, [], f"未能从摄像头（{target}）读取有效画面"

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -11,6 +13,7 @@ from openglance.head_pose import AdaptivePoseKalman
 from openglance.notifier import (
     DEFAULT_NOTIFICATION_CHANNELS,
     AlertMessage,
+    CaptureNotifier,
     GenericWebhookChannel,
     NotificationChannel,
     register_notification_channel,
@@ -36,12 +39,18 @@ class TestConfigSanitization(unittest.TestCase):
         d["camera"]["head_pose_mode"] = "invalid_mode"
         d["camera"]["source_mode"] = "invalid_source"
         d["camera"]["device_id"] = "  0  "
+        d["stranger_capture"]["local_snapshot_style"] = "invalid_style"
+        d["stranger_capture"]["local_rgb_warmup_ms"] = 99999
+        d["stranger_capture"]["local_rgb_burst_count"] = 9
         d["pad_battery"]["low_threshold_percent"] = 1
         loaded = AppConfig.from_dict(d)
         self.assertEqual(loaded.camera.ir_torch_percent, 100)
         self.assertEqual(loaded.camera.head_pose_mode, "auto")
         self.assertEqual(loaded.camera.source_mode, "auto")
         self.assertEqual(loaded.camera.device_id, "0")
+        self.assertEqual(loaded.stranger_capture.local_snapshot_style, "marked")
+        self.assertEqual(loaded.stranger_capture.local_rgb_warmup_ms, 4000)
+        self.assertEqual(loaded.stranger_capture.local_rgb_burst_count, 3)
         self.assertEqual(loaded.pad_battery.low_threshold_percent, 5)
 
         for mode in ("auto", "ir", "color", "opencv"):
@@ -219,6 +228,72 @@ class TestMultiCameraSupport(unittest.TestCase):
         self.assertEqual(res.width, 320)
         self.assertEqual(res.height, 240)
         self.assertIsInstance(res.faces, list)
+
+
+class TestZeroExternalCapturePipeline(unittest.TestCase):
+    def test_local_snapshot_both_styles_and_secondary_rgb_capture(self) -> None:
+        cfg = AppConfig()
+        sc = cfg.stranger_capture
+        sc.save_local_ir_snapshot = True
+        sc.local_snapshot_style = "both"
+        sc.local_rgb_capture_enabled = True
+        sc.local_rgb_device = "auto"
+        sc.adb_capture_enabled = False
+        sc.desktop_toast_enabled = False
+        sc.sound_alert_enabled = False
+
+        sent_msgs = []
+
+        class CaptureSpyChannel(NotificationChannel):
+            name = "_unit_test_capture_spy"
+            def is_enabled(self, c) -> bool:
+                return True
+            def send(self, msg: AlertMessage, c):
+                sent_msgs.append(msg)
+                return True, "spy_ok"
+
+        register_notification_channel(CaptureSpyChannel())
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                td_path = Path(td)
+                fake_rgb = td_path / "rgb_capture_fake.jpg"
+                fake_rgb.write_bytes(b"\xff\xd8\xff\xd9")
+
+                raw = np.full((60, 80), 128, dtype=np.uint8)
+                ann = np.full((60, 80, 3), 200, dtype=np.uint8)
+
+                with mock.patch("openglance.notifier.CAPTURES_DIR", td_path), \
+                     mock.patch("openglance.notifier.ensure_dirs"), \
+                     mock.patch("openglance.notifier.append_event", return_value={"type": "auto_record", "summary": "ok"}), \
+                     mock.patch("openglance.notifier.capture_local_rgb_photos", return_value=(True, [str(fake_rgb)], "rgb_ok")) as m_rgb:
+                    cn = CaptureNotifier()
+                    cn._run_pipeline(sc, 3.0, "左侧", 2, raw, ann, active_is_color=False)
+                    m_rgb.assert_called_once()
+
+                self.assertEqual(len(sent_msgs), 1)
+                imgs = sent_msgs[0].image_paths
+                # High-res secondary RGB photo prioritized first, followed by marked + raw local snapshots
+                self.assertEqual(imgs[0], str(fake_rgb))
+                self.assertEqual(len(imgs), 3)
+                self.assertTrue(any("_marked.jpg" in p for p in imgs))
+                self.assertTrue(any("_raw.jpg" in p for p in imgs))
+
+                # When already monitoring with a Color camera and device == "auto", reuse live frame without spawning WinRT capture
+                sent_msgs.clear()
+                color_raw = np.full((60, 80, 3), (40, 120, 200), dtype=np.uint8)
+                with mock.patch("openglance.notifier.CAPTURES_DIR", td_path), \
+                     mock.patch("openglance.notifier.ensure_dirs"), \
+                     mock.patch("openglance.notifier.append_event", return_value={"type": "auto_record", "summary": "ok"}), \
+                     mock.patch("openglance.notifier.capture_local_rgb_photos") as m_rgb2:
+                    cn = CaptureNotifier()
+                    cn._run_pipeline(sc, 3.0, "右侧", 1, color_raw, ann, active_is_color=True)
+                    m_rgb2.assert_not_called()
+                self.assertEqual(len(sent_msgs), 1)
+                self.assertTrue(any("rgb_capture_" in p for p in sent_msgs[0].image_paths))
+        finally:
+            DEFAULT_NOTIFICATION_CHANNELS[:] = [
+                c for c in DEFAULT_NOTIFICATION_CHANNELS if c.name != "_unit_test_capture_spy"
+            ]
 
 
 if __name__ == "__main__":

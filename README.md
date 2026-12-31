@@ -36,9 +36,10 @@ Modern laptops ship with dedicated **Windows Hello 850nm/940nm infrared cameras*
   - **Owner Face Recognition**: Local SFace 128-D embeddings distinguish you from onlookers (stored strictly offline).
 - **Ultra-Low Background CPU (`< 1.5%` on 12-thread CPU)**
   - Spin-free ONNX Runtime (`allow_spinning=0`), OpenCV thread cap, adaptive background FPS (`4 FPS` when calm & minimized → instant `12 FPS` on activity/preview), optional `320×240` detection downscale, on-demand 3D pose mode, low-frequency SFace re-check, and hidden-window radar/UI sleep.
-- **Extensible Notifications & External Device Hooks**
+- **Zero-External-Hardware Snapshots, Notifications & Device Hooks**
+  - **Built-in Local Capture (No Extra Devices Needed)**: Automatically saves snapshots from your active monitoring camera (annotated, raw, or both). On dual-camera laptops running low-power IR monitoring, you can also enable **On-Demand Secondary RGB Capture** to wake your built-in Color/USB camera for 1–3 high-res color photos (`1080p`/`720p`) and immediately close it.
   - Pluggable `NotificationChannel` architecture with built-in **Feishu (Webhook + image upload without `chat_id`)** and **Generic JSON Webhook** (Home Assistant, n8n, Bark, Slack/Discord/DingTalk/WeCom relays).
-  - Optional headless **ADB remote camera trigger** & **Android tablet WiFi ADB battery monitor** with low-battery and offline alerts.
+  - Optional external **ADB remote camera hook** (template in `scripts/adb_photo_example.ps1`) & **Android WiFi ADB battery monitor** with low-battery and offline alerts.
 
 ---
 

@@ -13,7 +13,7 @@ import cv2
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import __app_name__
-from .camera_bridge import IrCameraBridge, IrFrame, enumerate_cameras
+from .camera_bridge import CameraDevice, IrCameraBridge, IrFrame, capture_local_rgb_photos, enumerate_cameras
 from .config import (
     CAPTURES_DIR,
     EVENTS_PATH,
@@ -766,7 +766,14 @@ class MainWindow(QtWidgets.QMainWindow):
         lt.addWidget(row_widget("触发后冷却时间", self.sp_cap_cd))
 
         self.sw_cap_ir = ToggleSwitch()
-        lt.addWidget(row_widget("同步保存本地红外快照", self.sw_cap_ir))
+        lt.addWidget(row_widget("保存当前监测镜头快照", self.sw_cap_ir, "零外设即可本地留存（红外或普通彩色画面）"))
+
+        self.cb_snap_style = ModernComboBox()
+        self.cb_snap_style.addItem("仅带框标注图", "marked")
+        self.cb_snap_style.addItem("仅无框原图", "raw")
+        self.cb_snap_style.addItem("同时保存原图与标注图", "both")
+        self.row_snap_style = row_widget("快照保存样式", self.cb_snap_style)
+        lt.addWidget(self.row_snap_style)
 
         self.sw_cap_toast = ToggleSwitch()
         lt.addWidget(row_widget("系统托盘通知提醒", self.sw_cap_toast))
@@ -787,25 +794,74 @@ class MainWindow(QtWidgets.QMainWindow):
         lt.addLayout(h_sim)
         v.addWidget(card_tr)
 
+        self.sw_cap_rgb = ToggleSwitch()
+        card_local_rgb, lrgb = create_card(
+            "本机高清彩色镜头抓拍（无需外设）",
+            "使用红外监测时，触发瞬间自动唤起本机彩色 / USB 摄像头拍高清彩照并立即关闭。",
+            self.sw_cap_rgb,
+            collapsible=True,
+        )
+        self.card_local_rgb = card_local_rgb
+
+        rgb_dev_wrap = QtWidgets.QWidget()
+        rgb_dev_wrap.setObjectName("RowWrap")
+        h_rgb_dev = QtWidgets.QHBoxLayout(rgb_dev_wrap)
+        h_rgb_dev.setContentsMargins(0, 0, 0, 0)
+        h_rgb_dev.setSpacing(8)
+        self.cb_rgb_dev = ModernComboBox()
+        self.cb_rgb_dev.setMinimumWidth(250)
+        btn_rgb_refresh = QtWidgets.QPushButton("刷新")
+        btn_rgb_refresh.setObjectName("SecondaryBtn")
+        btn_rgb_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_rgb_refresh.clicked.connect(self._refresh_camera_sources)
+        h_rgb_dev.addWidget(self.cb_rgb_dev)
+        h_rgb_dev.addWidget(btn_rgb_refresh)
+        lrgb.addWidget(row_widget("抓拍彩色镜头", rgb_dev_wrap, "默认自动选择 WinRT 彩色摄像头，也可指定虚拟镜头"))
+
+        self.sp_rgb_warm = StepperControl(is_float=False)
+        self.sp_rgb_warm.setRange(200, 4000)
+        self.sp_rgb_warm.setSingleStep(100)
+        self.sp_rgb_warm.setSuffix(" ms")
+        lrgb.addWidget(row_widget("曝光与白平衡预热", self.sp_rgb_warm, "等待镜头自动曝光稳定后再成像"))
+
+        self.cb_rgb_burst = ModernComboBox()
+        self.cb_rgb_burst.addItem("单张拍摄（1 张）", 1)
+        self.cb_rgb_burst.addItem("防抖连拍（2 张）", 2)
+        self.cb_rgb_burst.addItem("防抖连拍（3 张）", 3)
+        lrgb.addWidget(row_widget("单次触发拍摄张数", self.cb_rgb_burst))
+
+        h_rgb_btn = QtWidgets.QHBoxLayout()
+        btn_test_rgb = QtWidgets.QPushButton("立即测试本机彩照抓拍")
+        btn_test_rgb.setObjectName("SecondaryBtn")
+        btn_test_rgb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_test_rgb.clicked.connect(self._test_local_rgb_capture)
+        self.lbl_rgb_test = QtWidgets.QLabel("")
+        self.lbl_rgb_test.setObjectName("CardSub")
+        self.lbl_rgb_test.setWordWrap(True)
+        h_rgb_btn.addWidget(btn_test_rgb, 0)
+        h_rgb_btn.addWidget(self.lbl_rgb_test, 1)
+        lrgb.addLayout(h_rgb_btn)
+        v.addWidget(card_local_rgb)
+
         self.sw_cap_adb = ToggleSwitch()
         card_adb, ladb = create_card(
-            "ADB 远程静默拍照",
-            "息屏状态下静默调用平板摄像头拍摄并回传本地，不亮屏、不入相册。",
+            "外置设备 ADB 远程静默拍照（可选扩展）",
+            "息屏静默调用外置 Android 设备拍照并回传本地；无需外设时保持关闭即可。",
             self.sw_cap_adb,
             collapsible=True,
         )
         self.card_adb = card_adb
 
         self.cb_adb_cam = ModernComboBox()
-        self.cb_adb_cam.addItem("前置主摄（3264×2448）", "front")
-        self.cb_adb_cam.addItem("后置主摄（4080×3060）", "back")
+        self.cb_adb_cam.addItem("前置摄像头", "front")
+        self.cb_adb_cam.addItem("后置摄像头", "back")
         self.cb_adb_cam.addItem("前后双摄各拍一张", "both")
         ladb.addWidget(row_widget("调用镜头", self.cb_adb_cam))
 
         self.ed_adb_ip = QtWidgets.QLineEdit()
         self.ed_adb_ip.setFixedWidth(182)
         self.ed_adb_ip.setPlaceholderText("例如 192.168.1.100")
-        ladb.addWidget(row_widget("平板 IP 地址", self.ed_adb_ip))
+        ladb.addWidget(row_widget("外置设备 IP 地址", self.ed_adb_ip))
 
         self.sp_adb_warm = StepperControl(is_float=False)
         self.sp_adb_warm.setRange(300, 4000)
@@ -815,11 +871,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.ed_adb_script = QtWidgets.QLineEdit()
         self.ed_adb_script.setMinimumWidth(260)
-        self.ed_adb_script.setPlaceholderText("可选：外部拍照脚本路径（如 pad-photo.ps1）")
+        self.ed_adb_script.setPlaceholderText("可选：外部拍照脚本路径（模板见 scripts/adb_photo_example.ps1）")
         ladb.addWidget(row_widget("外部拍照脚本路径", self.ed_adb_script))
 
         h_adb_btn = QtWidgets.QHBoxLayout()
-        btn_test_adb = QtWidgets.QPushButton("立即测试平板拍照")
+        btn_test_adb = QtWidgets.QPushButton("立即测试外置拍照")
         btn_test_adb.setObjectName("SecondaryBtn")
         btn_test_adb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_adb.clicked.connect(self._test_adb_capture)
@@ -944,7 +1000,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lfs.addWidget(row_widget("App Secret", self.ed_fa_sec))
 
         self.sw_fa_ir = ToggleSwitch()
-        lfs.addWidget(row_widget("同时附带本地红外快照", self.sw_fa_ir))
+        lfs.addWidget(row_widget("附带当前监测镜头快照", self.sw_fa_ir, "无本机高清彩照或外置照片时作为主图推送"))
 
         h_fs_btn = QtWidgets.QHBoxLayout()
         btn_test_fs = QtWidgets.QPushButton("测试飞书推送")
@@ -1363,7 +1419,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sw_smart, self.sw_smart_away,
             self.sw_wm,
             self.sw_cap, self.sw_cap_away_only, self.sw_cap_ir, self.sw_cap_toast, self.sw_cap_sound,
-            self.sw_cap_adb,
+            self.sw_cap_rgb, self.sw_cap_adb,
             self.sw_pad_bat, self.sw_bat_low, self.sw_bat_chg_mute, self.sw_bat_offline,
             self.sw_bat_feishu, self.sw_bat_webhook, self.sw_bat_toast, self.sw_bat_sound,
             self.sw_fs_wh, self.sw_fa_ir, self.sw_custom_wh,
@@ -1375,7 +1431,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_pres_action, self.cb_pres_mode, self.cb_alert_scope,
             self.cb_guard_int, self.cb_guard_mon,
             self.cb_smart_eff,
-            self.cb_wm_mode, self.cb_adb_cam,
+            self.cb_wm_mode, self.cb_snap_style, self.cb_rgb_dev, self.cb_rgb_burst, self.cb_adb_cam,
             self.cb_cam_source, self.cb_cam_fps, self.cb_pose_mode,
         ]:
             cb.currentIndexChanged.connect(self._save_ui_to_config)
@@ -1384,7 +1440,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sp_pres_delay, self.sp_pres_warn, self.sp_away_confirm,
             self.sp_alert_dwell, self.sp_guard_unblur, self.sp_guard_away_sec,
             self.sp_smart_delay, self.sp_smart_dim, self.sp_wm_op,
-            self.sp_cap_sec, self.sp_cap_cd, self.sp_adb_warm,
+            self.sp_cap_sec, self.sp_cap_cd, self.sp_rgb_warm, self.sp_adb_warm,
             self.sp_bat_poll, self.sp_bat_thresh, self.sp_bat_repeat,
             self.sp_yaw_left, self.sp_yaw_right, self.sp_yaw_buf, self.sp_yaw_away,
         ]:
@@ -1411,7 +1467,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.card_ag._body_widget.setVisible(self.sw_alert.isChecked())  # type: ignore[attr-defined]
         self.card_sd._body_widget.setVisible(self.sw_smart.isChecked())  # type: ignore[attr-defined]
         self.card_tr._body_widget.setVisible(self.sw_cap.isChecked())  # type: ignore[attr-defined]
+        self.card_local_rgb._body_widget.setVisible(self.sw_cap_rgb.isChecked())  # type: ignore[attr-defined]
         self.card_adb._body_widget.setVisible(self.sw_cap_adb.isChecked())  # type: ignore[attr-defined]
+        self.row_snap_style.setVisible(self.sw_cap_ir.isChecked())
         self.card_pad_bat._body_widget.setVisible(self.sw_pad_bat.isChecked())  # type: ignore[attr-defined]
         self.card_fs._body_widget.setVisible(self.sw_fs_wh.isChecked())  # type: ignore[attr-defined]
         self.card_wh._body_widget.setVisible(self.sw_custom_wh.isChecked())  # type: ignore[attr-defined]
@@ -1443,10 +1501,12 @@ class MainWindow(QtWidgets.QMainWindow):
             acts.append("屏幕水印")
         cap_acts = []
         if c.stranger_capture.enabled:
+            if c.stranger_capture.local_rgb_capture_enabled:
+                cap_acts.append("本机高清彩照")
             if c.stranger_capture.adb_capture_enabled:
-                cap_acts.append("平板静默拍照")
+                cap_acts.append("外置 ADB 拍照")
             if c.stranger_capture.save_local_ir_snapshot:
-                cap_acts.append("红外快照")
+                cap_acts.append("监测镜头快照")
             if c.stranger_capture.feishu_webhook_enabled or c.stranger_capture.feishu_app_enabled:
                 has_img = bool(c.stranger_capture.feishu_app_id.strip() and c.stranger_capture.feishu_app_secret.strip())
                 cap_acts.append("飞书图文推送" if has_img else "飞书卡片推送")
@@ -1472,12 +1532,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lbl_chain_hint.hide()
 
     def _populate_camera_sources(self) -> None:
-        """Populate camera source combo with Auto + discovered WinRT IR/Color + DirectShow virtual cams."""
+        """Populate monitoring & secondary RGB capture camera combos from a single device discovery pass."""
+        devices: List[CameraDevice] = enumerate_cameras()
+
         self.cb_cam_source.blockSignals(True)
         try:
             self.cb_cam_source.clear()
             self.cb_cam_source.addItem("自动选择（优先红外，无红外自动切换普通镜头）", ("auto", ""))
-            for dev in enumerate_cameras():
+            for dev in devices:
                 self.cb_cam_source.addItem(dev.label, (dev.source_mode, dev.device_id))
             cur_key = (self.cfg.camera.source_mode, self.cfg.camera.device_id)
             idx = self.cb_cam_source.findData(cur_key)
@@ -1488,6 +1550,26 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.cb_cam_source.setCurrentIndex(idx)
         finally:
             self.cb_cam_source.blockSignals(False)
+
+        if hasattr(self, "cb_rgb_dev"):
+            self.cb_rgb_dev.blockSignals(True)
+            try:
+                self.cb_rgb_dev.clear()
+                self.cb_rgb_dev.addItem("自动选择本机彩色 RGB 摄像头", "auto")
+                for dev in devices:
+                    if dev.source_mode == "color":
+                        self.cb_rgb_dev.addItem(dev.label, f"color:{dev.device_id}")
+                    elif dev.source_mode == "opencv":
+                        self.cb_rgb_dev.addItem(dev.label, f"opencv:{dev.device_id}")
+                cur_rgb = (self.cfg.stranger_capture.local_rgb_device or "auto").strip() or "auto"
+                r_idx = self.cb_rgb_dev.findData(cur_rgb)
+                if r_idx < 0 and cur_rgb != "auto":
+                    self.cb_rgb_dev.addItem(f"[已保存] {cur_rgb}", cur_rgb)
+                    r_idx = self.cb_rgb_dev.count() - 1
+                if r_idx >= 0:
+                    self.cb_rgb_dev.setCurrentIndex(r_idx)
+            finally:
+                self.cb_rgb_dev.blockSignals(False)
 
     def _refresh_camera_sources(self) -> None:
         self._populate_camera_sources()
@@ -1545,8 +1627,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sp_cap_sec.setValue(float(sc.trigger_seconds))
             self.sp_cap_cd.setValue(int(sc.cooldown_seconds))
             self.sw_cap_ir.setChecked(sc.save_local_ir_snapshot)
+            self._set_combo_data(self.cb_snap_style, sc.local_snapshot_style)
             self.sw_cap_toast.setChecked(sc.desktop_toast_enabled)
             self.sw_cap_sound.setChecked(sc.sound_alert_enabled)
+            self.sw_cap_rgb.setChecked(sc.local_rgb_capture_enabled)
+            self._set_combo_data(self.cb_rgb_dev, sc.local_rgb_device)
+            self.sp_rgb_warm.setValue(int(sc.local_rgb_warmup_ms))
+            self._set_combo_data(self.cb_rgb_burst, int(sc.local_rgb_burst_count))
             self.sw_cap_adb.setChecked(sc.adb_capture_enabled)
             self._set_combo_data(self.cb_adb_cam, sc.adb_camera)
             self.ed_adb_ip.setText(sc.adb_pad_ip)
@@ -1644,8 +1731,13 @@ class MainWindow(QtWidgets.QMainWindow):
         sc.trigger_seconds = float(self.sp_cap_sec.value())
         sc.cooldown_seconds = int(self.sp_cap_cd.value())
         sc.save_local_ir_snapshot = self.sw_cap_ir.isChecked()
+        sc.local_snapshot_style = str(self.cb_snap_style.currentData() or "marked")
         sc.desktop_toast_enabled = self.sw_cap_toast.isChecked()
         sc.sound_alert_enabled = self.sw_cap_sound.isChecked()
+        sc.local_rgb_capture_enabled = self.sw_cap_rgb.isChecked()
+        sc.local_rgb_device = str(self.cb_rgb_dev.currentData() or "auto")
+        sc.local_rgb_warmup_ms = int(self.sp_rgb_warm.value())
+        sc.local_rgb_burst_count = int(self.cb_rgb_burst.currentData() or 1)
         sc.adb_capture_enabled = self.sw_cap_adb.isChecked()
         sc.adb_camera = str(self.cb_adb_cam.currentData())
         sc.adb_pad_ip = self.ed_adb_ip.text().strip()
@@ -1901,8 +1993,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 st.capture_dwell_sec if st.capture_dwell_sec > 0 else st.stranger_dwell_sec,
                 st.stranger_direction or "正后方",
                 len(self._latest_vision.faces),
-                self._latest_frame.enhanced,
+                cap_src,
                 ann,
+                active_is_color=self._latest_frame.is_color,
             )
 
         # Adaptive background FPS scheduler (4 FPS when calm & minimized; instant full FPS on events/preview/smart display)
@@ -2094,6 +2187,37 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass
 
+    def _test_local_rgb_capture(self) -> None:
+        self._save_ui_to_config()
+        self.lbl_rgb_test.setText("正在唤起本机彩色摄像头抓拍，请稍候...")
+        sc = self.cfg.stranger_capture
+        active_is_color = bool(self.camera.active_is_color)
+        latest_bgr = (
+            self._latest_frame.bgr.copy()
+            if (self._latest_frame is not None and self._latest_frame.bgr is not None)
+            else None
+        )
+
+        def work():
+            if active_is_color and (sc.local_rgb_device or "auto") == "auto" and latest_bgr is not None:
+                CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
+                p = CAPTURES_DIR / "test_rgb_capture.jpg"
+                cv2.imwrite(str(p), latest_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                self.sig_async_msg.emit("rgb", f"成功：已直接保存当前彩色镜头画面 -> {p.name}")
+                append_event("test_local_rgb", f"复用当前彩色镜头抓拍 -> {p}")
+                return
+            ok, paths, msg = capture_local_rgb_photos(
+                CAPTURES_DIR,
+                device_spec=sc.local_rgb_device,
+                warmup_ms=sc.local_rgb_warmup_ms,
+                burst_count=sc.local_rgb_burst_count,
+            )
+            extra = f" -> {os.path.basename(paths[0])}" if paths else ""
+            self.sig_async_msg.emit("rgb", f"{'成功' if ok else '提示'}：{msg}{extra}")
+            append_event("test_local_rgb", f"{msg}{extra}")
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _test_adb_capture(self) -> None:
         self._save_ui_to_config()
         self.lbl_adb_test.setText("正在后台调用平板静默拍照，请稍候...")
@@ -2170,6 +2294,7 @@ class MainWindow(QtWidgets.QMainWindow):
             2,
             cap_src,
             ann,
+            active_is_color=bool(self._latest_frame.is_color) if self._latest_frame is not None else False,
         )
         if not started:
             self.lbl_sim_test.setText("已有记录任务正在执行中，请稍候...")
@@ -2193,6 +2318,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_async_msg(self, target: str, text: str) -> None:
         if target == "adb":
             self.lbl_adb_test.setText(text)
+        elif target == "rgb":
+            self.lbl_rgb_test.setText(text)
         elif target == "fs":
             self.lbl_fs_test.setText(text)
         elif target == "wh":

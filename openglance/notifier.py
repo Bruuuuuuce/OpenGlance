@@ -21,6 +21,7 @@ import numpy as np
 import requests
 
 from . import __app_name__
+from .camera_bridge import capture_local_rgb_photos
 from .config import CAPTURES_DIR, EVENTS_PATH, StrangerCaptureConfig, ensure_dirs
 
 
@@ -443,7 +444,7 @@ def register_notification_channel(channel: NotificationChannel) -> None:
 
 
 class CaptureNotifier:
-    """Runs stranger capture (IR snapshot + ADB pad photo + Feishu + toast/sound) asynchronously."""
+    """Runs attention capture (local monitor snapshot + optional secondary RGB + optional ADB + notifications) asynchronously."""
 
     def __init__(
         self,
@@ -462,6 +463,7 @@ class CaptureNotifier:
         face_count: int,
         ir_frame_gray: Optional[np.ndarray],
         ir_annotated_bgr: Optional[np.ndarray],
+        active_is_color: bool = False,
     ) -> bool:
         if not self._busy.acquire(blocking=False):
             return False
@@ -471,7 +473,7 @@ class CaptureNotifier:
 
         def worker():
             try:
-                self._run_pipeline(cfg, dwell_sec, direction, face_count, frame_copy, ann_copy)
+                self._run_pipeline(cfg, dwell_sec, direction, face_count, frame_copy, ann_copy, active_is_color)
             finally:
                 self._busy.release()
 
@@ -486,11 +488,13 @@ class CaptureNotifier:
         face_count: int,
         ir_gray: Optional[np.ndarray],
         ir_ann: Optional[np.ndarray],
+        active_is_color: bool = False,
     ) -> None:
         ensure_dirs()
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        saved_ir: List[str] = []
+        saved_local: List[str] = []
+        saved_rgb: List[str] = []
         saved_adb: List[str] = []
         notes: List[str] = []
 
@@ -507,14 +511,39 @@ class CaptureNotifier:
             )
 
         if cfg.save_local_ir_snapshot:
-            if ir_ann is not None:
-                p_ann = CAPTURES_DIR / f"ir_snapshot_{ts}_marked.jpg"
+            style = cfg.local_snapshot_style if cfg.local_snapshot_style in ("marked", "raw", "both") else "marked"
+            if style in ("marked", "both") and ir_ann is not None:
+                p_ann = CAPTURES_DIR / f"snapshot_{ts}_marked.jpg"
                 cv2.imwrite(str(p_ann), ir_ann, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
-                saved_ir.append(str(p_ann))
-            elif ir_gray is not None:
-                p_raw = CAPTURES_DIR / f"ir_snapshot_{ts}.jpg"
+                saved_local.append(str(p_ann))
+            if style in ("raw", "both") and ir_gray is not None:
+                p_raw = CAPTURES_DIR / f"snapshot_{ts}_raw.jpg"
                 cv2.imwrite(str(p_raw), ir_gray, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
-                saved_ir.append(str(p_raw))
+                saved_local.append(str(p_raw))
+            elif not saved_local and ir_gray is not None:
+                p_raw = CAPTURES_DIR / f"snapshot_{ts}_raw.jpg"
+                cv2.imwrite(str(p_raw), ir_gray, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                saved_local.append(str(p_raw))
+
+        if cfg.local_rgb_capture_enabled:
+            dev_spec = (cfg.local_rgb_device or "auto").strip() or "auto"
+            if active_is_color and dev_spec == "auto" and ir_gray is not None:
+                # Already running on the local Color camera: save crisp current frame directly without locking conflict
+                p_rgb = CAPTURES_DIR / f"rgb_capture_{ts}.jpg"
+                if cv2.imwrite(str(p_rgb), ir_gray, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                    saved_rgb.append(str(p_rgb))
+                    notes.append("复用当前彩色镜头抓拍（1张）")
+            else:
+                ok_rgb, paths_rgb, msg_rgb = capture_local_rgb_photos(
+                    CAPTURES_DIR,
+                    device_spec=dev_spec,
+                    warmup_ms=cfg.local_rgb_warmup_ms,
+                    burst_count=cfg.local_rgb_burst_count,
+                )
+                saved_rgb.extend(paths_rgb)
+                notes.append(msg_rgb)
+                if ok_rgb and cfg.desktop_toast_enabled and self._on_toast:
+                    self._on_toast("本机高清抓拍已完成", f"{msg_rgb} -> {os.path.basename(paths_rgb[0])}")
 
         if cfg.adb_capture_enabled:
             ok, paths, msg = run_adb_photo_capture(cfg, CAPTURES_DIR)
@@ -529,16 +558,18 @@ class CaptureNotifier:
             f"**状态**：检测到他人持续注视屏幕 **{dwell_sec:.1f} 秒**",
             f"**方位**：{direction} ｜ **画面人数**：{face_count}",
         ]
+        if saved_rgb:
+            card_lines.append(f"**本机彩照**：`{', '.join(os.path.basename(x) for x in saved_rgb)}`")
         if saved_adb:
-            card_lines.append(f"**平板快照**：`{', '.join(os.path.basename(x) for x in saved_adb)}`")
-        if saved_ir:
-            card_lines.append(f"**红外快照**：`{', '.join(os.path.basename(x) for x in saved_ir)}`")
+            card_lines.append(f"**外置设备快照**：`{', '.join(os.path.basename(x) for x in saved_adb)}`")
+        if saved_local:
+            card_lines.append(f"**监测镜头快照**：`{', '.join(os.path.basename(x) for x in saved_local)}`")
         if notes:
             card_lines.append(f"**执行详情**：{'；'.join(notes)}")
 
-        imgs = list(saved_adb)
-        if cfg.feishu_send_ir_fallback and saved_ir:
-            imgs.extend(saved_ir)
+        imgs = list(saved_rgb) + list(saved_adb)
+        if cfg.feishu_send_ir_fallback and saved_local:
+            imgs.extend(saved_local)
         alert_msg = AlertMessage(
             event_type="attention_record",
             title=card_title,
@@ -550,8 +581,10 @@ class CaptureNotifier:
                 "dwell_sec": round(dwell_sec, 2),
                 "direction": direction,
                 "face_count": face_count,
+                "rgb_photos": [os.path.basename(x) for x in saved_rgb],
                 "adb_photos": [os.path.basename(x) for x in saved_adb],
-                "ir_photos": [os.path.basename(x) for x in saved_ir],
+                "local_photos": [os.path.basename(x) for x in saved_local],
+                "ir_photos": [os.path.basename(x) for x in saved_local],
             },
         )
         for ch in DEFAULT_NOTIFICATION_CHANNELS:
@@ -566,8 +599,10 @@ class CaptureNotifier:
                 "dwell_sec": round(dwell_sec, 2),
                 "direction": direction,
                 "face_count": face_count,
+                "rgb_photos": saved_rgb,
                 "adb_photos": saved_adb,
-                "ir_photos": saved_ir,
+                "local_photos": saved_local,
+                "ir_photos": saved_local,
             },
         )
         if self._on_event:

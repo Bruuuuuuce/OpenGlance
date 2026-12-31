@@ -59,6 +59,9 @@ namespace OpenGlance.Native
             string reqKind = "auto";
             string reqDevice = "";
             bool listOnly = false;
+            int targetWidth = 640;
+            int warmupMs = 0;
+            int maxFrames = 0;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--list")
@@ -68,7 +71,7 @@ namespace OpenGlance.Native
                 else if (args[i] == "--fps" && i + 1 < args.Length)
                 {
                     double v;
-                    if (double.TryParse(args[i + 1], out v) && v >= 1.0 && v <= 30.0) targetFps = v;
+                    if (double.TryParse(args[i + 1], out v) && v >= 0.5 && v <= 30.0) targetFps = v;
                 }
                 else if (args[i] == "--torch" && i + 1 < args.Length)
                 {
@@ -85,6 +88,30 @@ namespace OpenGlance.Native
                 else if (args[i] == "--device" && i + 1 < args.Length)
                 {
                     reqDevice = (args[i + 1] ?? "").Trim();
+                }
+                else if (args[i] == "--target-width" && i + 1 < args.Length)
+                {
+                    int tw;
+                    if (int.TryParse(args[i + 1], out tw))
+                    {
+                        targetWidth = Math.Max(320, Math.Min(3840, tw));
+                    }
+                }
+                else if (args[i] == "--warmup-ms" && i + 1 < args.Length)
+                {
+                    int wm;
+                    if (int.TryParse(args[i + 1], out wm))
+                    {
+                        warmupMs = Math.Max(0, Math.Min(5000, wm));
+                    }
+                }
+                else if (args[i] == "--max-frames" && i + 1 < args.Length)
+                {
+                    int mf;
+                    if (int.TryParse(args[i + 1], out mf))
+                    {
+                        maxFrames = Math.Max(0, Math.Min(20, mf));
+                    }
                 }
                 else if (args[i] == "--no-deflicker")
                 {
@@ -107,47 +134,51 @@ namespace OpenGlance.Native
 
             _targetTorch = initTorch;
 
-            // Watch stdin for live commands ("TORCH <0..100>", "FASTQUIT") and EOF so parent death cleanly releases the camera
-            Thread stdinWatcher = new Thread(() =>
+            // In continuous streaming mode, watch stdin for live commands ("TORCH <0..100>", "FASTQUIT") and parent EOF.
+            // In finite snapshot mode (--max-frames > 0), skip stdin EOF watch so DEVNULL callers do not abort capture.
+            if (maxFrames == 0)
             {
-                try
+                Thread stdinWatcher = new Thread(() =>
                 {
-                    using (var sr = new StreamReader(Console.OpenStandardInput()))
+                    try
                     {
-                        while (!_stop)
+                        using (var sr = new StreamReader(Console.OpenStandardInput()))
                         {
-                            string line = sr.ReadLine();
-                            if (line == null) { _stop = true; _stopEv.Set(); break; }
-                            string trimmed = line.Trim();
-                            if (trimmed.StartsWith("TORCH ", StringComparison.OrdinalIgnoreCase))
+                            while (!_stop)
                             {
-                                int tv;
-                                if (int.TryParse(trimmed.Substring(6).Trim(), out tv))
+                                string line = sr.ReadLine();
+                                if (line == null) { _stop = true; _stopEv.Set(); break; }
+                                string trimmed = line.Trim();
+                                if (trimmed.StartsWith("TORCH ", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    _targetTorch = Math.Max(0, Math.Min(100, tv));
+                                    int tv;
+                                    if (int.TryParse(trimmed.Substring(6).Trim(), out tv))
+                                    {
+                                        _targetTorch = Math.Max(0, Math.Min(100, tv));
+                                    }
                                 }
-                            }
-                            else if (string.Equals(trimmed, "FASTQUIT", StringComparison.OrdinalIgnoreCase)
-                                  || string.Equals(trimmed, "QUIT", StringComparison.OrdinalIgnoreCase))
-                            {
-                                _fastQuit = true;
-                                _stop = true;
-                                _stopEv.Set();
-                                break;
+                                else if (string.Equals(trimmed, "FASTQUIT", StringComparison.OrdinalIgnoreCase)
+                                      || string.Equals(trimmed, "QUIT", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _fastQuit = true;
+                                    _stop = true;
+                                    _stopEv.Set();
+                                    break;
+                                }
                             }
                         }
                     }
-                }
-                catch { _stop = true; _stopEv.Set(); }
-            });
-            stdinWatcher.IsBackground = true;
-            stdinWatcher.Start();
+                    catch { _stop = true; _stopEv.Set(); }
+                });
+                stdinWatcher.IsBackground = true;
+                stdinWatcher.Start();
+            }
 
             Console.CancelKeyPress += (s, e) => { e.Cancel = true; _stop = true; _stopEv.Set(); };
 
             try
             {
-                return Run(targetFps, deFlicker, reqKind, reqDevice);
+                return Run(targetFps, deFlicker, reqKind, reqDevice, targetWidth, warmupMs, maxFrames);
             }
             catch (Exception ex)
             {
@@ -187,7 +218,7 @@ namespace OpenGlance.Native
             return (g.DisplayName ?? "").IndexOf(reqDevice, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static int Run(double targetFps, bool deFlicker, string reqKind, string reqDevice)
+        private static int Run(double targetFps, bool deFlicker, string reqKind, string reqDevice, int targetWidth, int warmupMs, int maxFrames)
         {
             var groups = AwaitOp(MediaFrameSourceGroup.FindAllAsync());
             MediaFrameSourceGroup grp = null;
@@ -345,22 +376,49 @@ namespace OpenGlance.Native
                     MediaFrameFormat bestFmt = null;
                     if (isColorMode)
                     {
-                        // For RGB webcams pick a crisp, CPU-friendly format nearest 640x480 @ >=15 fps
-                        double bestScore = double.MaxValue;
-                        foreach (var f in src.SupportedFormats)
+                        if (targetWidth >= 1000)
                         {
-                            int fw = (int)f.VideoFormat.Width;
-                            int fh = (int)f.VideoFormat.Height;
-                            if (fw < 320 || fh < 240) continue;
-                            double fps = f.FrameRate.Denominator > 0
-                                ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
-                                : 0.0;
-                            if (fps > 0 && fps < 10.0) continue;
-                            double score = Math.Abs(fw - 640) * 1.5 + Math.Abs(fh - 480) + (fw > 1280 ? 800.0 : 0.0);
-                            if (score < bestScore)
+                            // High-res still capture mode: pick highest crisp format up to targetWidth (e.g. 1920x1080 or 1280x720)
+                            long bestPx = 0;
+                            double bestFps = 0;
+                            foreach (var f in src.SupportedFormats)
                             {
-                                bestScore = score;
-                                bestFmt = f;
+                                int fw = (int)f.VideoFormat.Width;
+                                int fh = (int)f.VideoFormat.Height;
+                                if (fw < 320 || fh < 240 || fw > targetWidth) continue;
+                                double fps = f.FrameRate.Denominator > 0
+                                    ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
+                                    : 0.0;
+                                if (fps > 0 && fps < 10.0) continue;
+                                long px = (long)fw * (long)fh;
+                                if (px > bestPx || (px == bestPx && fps > bestFps))
+                                {
+                                    bestPx = px;
+                                    bestFps = fps;
+                                    bestFmt = f;
+                                }
+                            }
+                        }
+                        if (bestFmt == null)
+                        {
+                            // Low-CPU monitoring mode: pick format nearest targetWidth (default 640x480) @ >=10 fps
+                            int targetH = (int)Math.Round(targetWidth * 0.75);
+                            double bestScore = double.MaxValue;
+                            foreach (var f in src.SupportedFormats)
+                            {
+                                int fw = (int)f.VideoFormat.Width;
+                                int fh = (int)f.VideoFormat.Height;
+                                if (fw < 320 || fh < 240) continue;
+                                double fps = f.FrameRate.Denominator > 0
+                                    ? (double)f.FrameRate.Numerator / f.FrameRate.Denominator
+                                    : 0.0;
+                                if (fps > 0 && fps < 10.0) continue;
+                                double score = Math.Abs(fw - targetWidth) * 1.5 + Math.Abs(fh - targetH) + (fw > Math.Max(1280, targetWidth) ? 800.0 : 0.0);
+                                if (score < bestScore)
+                                {
+                                    bestScore = score;
+                                    bestFmt = f;
+                                }
                             }
                         }
                     }
@@ -499,9 +557,18 @@ namespace OpenGlance.Native
                 Windows.Storage.Streams.Buffer rawBuf = null;
                 int rawBufCap = 0;
                 DateTime lastEmit = DateTime.MinValue;
+                DateTime streamStart = DateTime.UtcNow;
+                int emittedCount = 0;
+                int snapshotTimeoutMs = maxFrames > 0 ? (warmupMs + maxFrames * Math.Max(1500, intervalMs * 3) + 6000) : 0;
 
                 while (!_stop)
                 {
+                    DateTime now = DateTime.UtcNow;
+                    if (snapshotTimeoutMs > 0 && (now - streamStart).TotalMilliseconds > snapshotTimeoutMs)
+                    {
+                        break;
+                    }
+
                     if (torchCtrl != null)
                     {
                         int desiredTorch = _targetTorch;
@@ -514,7 +581,13 @@ namespace OpenGlance.Native
                         }
                     }
 
-                    DateTime now = DateTime.UtcNow;
+                    if (warmupMs > 0 && (now - streamStart).TotalMilliseconds < warmupMs)
+                    {
+                        using (var warmFrame = reader.TryAcquireLatestFrame()) { }
+                        _stopEv.Wait(25);
+                        continue;
+                    }
+
                     int waitMs = intervalMs - (int)(now - lastEmit).TotalMilliseconds;
                     if (waitMs > 5)
                     {
@@ -595,6 +668,12 @@ namespace OpenGlance.Native
                                 break;
                             }
                             lastEmit = DateTime.UtcNow;
+                            emittedCount++;
+                            if (maxFrames > 0 && emittedCount >= maxFrames)
+                            {
+                                _stop = true;
+                                break;
+                            }
                             continue;
                         }
 
@@ -801,6 +880,12 @@ namespace OpenGlance.Native
                             break;
                         }
                         lastEmit = DateTime.UtcNow;
+                        emittedCount++;
+                        if (maxFrames > 0 && emittedCount >= maxFrames)
+                        {
+                            _stop = true;
+                            break;
+                        }
                     }
                 }
             }

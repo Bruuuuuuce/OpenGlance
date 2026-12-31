@@ -54,7 +54,23 @@ try {
 
     Write-Host "[OpenGlance] Step 5/5: Running frozen OpenGlance.exe --self-check ..."
     $env:QT_QPA_PLATFORM = "offscreen"
-    $p = Start-Process -FilePath (Join-Path $bundle "OpenGlance.exe") -ArgumentList "--self-check" -WorkingDirectory $bundle -Wait -PassThru -NoNewWindow
+    $stdoutLog = Join-Path $env:TEMP "openglance_selfcheck_out.txt"
+    $stderrLog = Join-Path $env:TEMP "openglance_selfcheck_err.txt"
+    Remove-Item -LiteralPath $stdoutLog, $stderrLog -Force -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath (Join-Path $bundle "OpenGlance.exe") `
+        -ArgumentList "--self-check" `
+        -WorkingDirectory $bundle `
+        -RedirectStandardOutput $stdoutLog `
+        -RedirectStandardError $stderrLog `
+        -PassThru -NoNewWindow
+    if (-not $p.WaitForExit(60000)) {
+        try { $p.Kill() } catch {}
+        if (Test-Path $stdoutLog) { Get-Content $stdoutLog | Write-Host }
+        if (Test-Path $stderrLog) { Get-Content $stderrLog | Write-Host }
+        throw "Frozen OpenGlance.exe --self-check timed out (>60s)"
+    }
+    if (Test-Path $stdoutLog) { Get-Content $stdoutLog | Write-Host }
+    if (Test-Path $stderrLog) { Get-Content $stderrLog | Write-Host }
     if ($p.ExitCode -ne 0) {
         throw "Frozen OpenGlance.exe --self-check failed (exit $($p.ExitCode))"
     }
@@ -66,7 +82,17 @@ try {
         $zipPath = Join-Path $OutDir $zipName
         if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
         Write-Host "[OpenGlance] Compressing $zipPath ..."
-        Compress-Archive -Path $bundle -DestinationPath $zipPath -CompressionLevel Optimal -Force
+        $sevenZ = Get-Command 7z.exe -ErrorAction SilentlyContinue
+        if ($sevenZ) {
+            Push-Location (Split-Path -Parent $bundle)
+            try {
+                & $sevenZ.Source a -tzip -mx=5 -mmt=on $zipPath (Split-Path -Leaf $bundle) | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "7z compression failed (exit $LASTEXITCODE)" }
+            }
+            finally { Pop-Location }
+        } else {
+            Compress-Archive -Path $bundle -DestinationPath $zipPath -CompressionLevel Optimal -Force
+        }
 
         $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
         $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bundle "OpenGlance.exe")).Hash.ToLowerInvariant()

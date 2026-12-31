@@ -1,18 +1,40 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import time
 import winsound
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-import win32api
-import win32con
-import win32gui
-
 from .config import AppConfig
 from .notifier import append_event
 from .vision_engine import VisionResult
+
+
+_MONITORINFOF_PRIMARY = 0x00000001
+_HWND_BROADCAST = 0xFFFF
+_WM_SYSCOMMAND = 0x0112
+_SC_MONITORPOWER = 0xF170
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+        ("szDevice", wintypes.WCHAR * 32),
+    ]
+
+
+_MONITORENUMPROC = ctypes.WINFUNCTYPE(
+    wintypes.BOOL,
+    wintypes.HMONITOR,
+    wintypes.HDC,
+    ctypes.POINTER(wintypes.RECT),
+    wintypes.LPARAM,
+)
 
 
 @dataclass
@@ -26,16 +48,26 @@ class MonitorInfo:
 
 
 def enumerate_monitors() -> List[MonitorInfo]:
-    """Enumerate all connected monitors sorted physically from left to right."""
-    raw = []
+    """Enumerate all connected monitors sorted physically from left to right via pure ctypes Win32."""
+    raw: List[Tuple[int, str, bool, Tuple[int, int, int, int]]] = []
     try:
-        for hmon, _hdc, _rect in win32api.EnumDisplayMonitors():
-            info = win32api.GetMonitorInfo(hmon)
-            r = info["Monitor"]
-            dev = info.get("Device", "")
-            is_prim = bool(info.get("Flags", 0) & win32con.MONITORINFOF_PRIMARY)
-            raw.append((r[0], dev, is_prim, r))
+        user32 = ctypes.windll.user32
+
+        def _cb(hmon, _hdc, _lprc, _lparam) -> bool:
+            mi = _MONITORINFOEXW()
+            mi.cbSize = ctypes.sizeof(_MONITORINFOEXW)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                r = (int(mi.rcMonitor.left), int(mi.rcMonitor.top), int(mi.rcMonitor.right), int(mi.rcMonitor.bottom))
+                dev = str(mi.szDevice or "")
+                is_prim = bool(mi.dwFlags & _MONITORINFOF_PRIMARY)
+                raw.append((r[0], dev, is_prim, r))
+            return True
+
+        cb_func = _MONITORENUMPROC(_cb)
+        user32.EnumDisplayMonitors(None, None, cb_func, 0)
     except Exception:
+        pass
+    if not raw:
         w = ctypes.windll.user32.GetSystemMetrics(0)
         h = ctypes.windll.user32.GetSystemMetrics(1)
         raw.append((0, r"\\.\DISPLAY1", True, (0, 0, w, h)))
@@ -87,10 +119,10 @@ def execute_presence_action(action: str) -> str:
             ctypes.windll.user32.LockWorkStation()
             return "已自动锁定 Windows 屏幕"
         elif action == "screen_off":
-            win32gui.SendMessage(
-                win32con.HWND_BROADCAST,
-                win32con.WM_SYSCOMMAND,
-                win32con.SC_MONITORPOWER,
+            ctypes.windll.user32.PostMessageW(
+                _HWND_BROADCAST,
+                _WM_SYSCOMMAND,
+                _SC_MONITORPOWER,
                 2,
             )
             return "已自动关闭显示器"

@@ -64,29 +64,45 @@ def install_crash_handlers() -> None:
 
 def run_self_check() -> int:
     """Headless integrity check used by CI and release packaging to verify frozen builds."""
-    import cv2
-    import numpy as np
-    import onnxruntime as ort
-    import requests
-    from openglance.vision_engine import VisionEngine
+    def _emit(line: str, err: bool = False) -> None:
+        stream = sys.stderr if err else sys.stdout
+        if stream is not None:
+            try:
+                stream.write(line + "\n")
+                stream.flush()
+            except Exception:
+                pass
 
-    print(f"[self-check] {__app_name__} v{__version__} frozen={is_frozen()} app_dir={APP_DIR}")
-    print(f"[self-check] cv2={cv2.__version__} numpy={np.__version__} ort={ort.__version__} requests={requests.__version__}")
-    print(f"[self-check] native_exe={NATIVE_EXE} exists={NATIVE_EXE.is_file()}")
-    missing = check_required_models()
-    print(f"[self-check] models_dir={MODELS_DIR} missing_required={missing}")
-    if not NATIVE_EXE.is_file():
-        print("[self-check] ERROR: native/IrCapture.exe missing!", file=sys.stderr)
-        return 2
-    if missing:
-        print(f"[self-check] ERROR: Missing required ONNX models: {missing}", file=sys.stderr)
-        return 3
-    ve = VisionEngine()
-    blank = np.full((240, 320), 120, dtype=np.uint8)
-    cfg = load_config()
-    res = ve.process(blank, cfg, timestamp=1.0, preview_active=False)
-    print(f"[self-check] VisionEngine OK ({res.width}x{res.height}, {res.inference_ms:.1f}ms)")
-    return 0
+    try:
+        import cv2
+        import numpy as np
+        import onnxruntime as ort
+        import requests
+        from openglance.privacy_engine import enumerate_monitors
+        from openglance.vision_engine import VisionEngine
+
+        mons = enumerate_monitors()
+        _emit(f"[self-check] {__app_name__} v{__version__} frozen={is_frozen()} app_dir={APP_DIR}")
+        _emit(f"[self-check] cv2={cv2.__version__} numpy={np.__version__} ort={ort.__version__} requests={requests.__version__}")
+        _emit(f"[self-check] monitors={len(mons)} native_exe={NATIVE_EXE} exists={NATIVE_EXE.is_file()}")
+        missing = check_required_models()
+        _emit(f"[self-check] models_dir={MODELS_DIR} missing_required={missing}")
+        if not NATIVE_EXE.is_file():
+            _emit("[self-check] ERROR: native/IrCapture.exe missing!", err=True)
+            return 2
+        if missing:
+            _emit(f"[self-check] ERROR: Missing required ONNX models: {missing}", err=True)
+            return 3
+        ve = VisionEngine()
+        blank = np.full((240, 320), 120, dtype=np.uint8)
+        cfg = load_config()
+        res = ve.process(blank, cfg, timestamp=1.0, preview_active=False)
+        _emit(f"[self-check] VisionEngine OK ({res.width}x{res.height}, {res.inference_ms:.1f}ms)")
+        return 0
+    except Exception as e:
+        import traceback
+        _emit(f"[self-check] FATAL: {e}\n{traceback.format_exc()}", err=True)
+        return 1
 
 
 def main() -> int:

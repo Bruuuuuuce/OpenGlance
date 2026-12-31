@@ -298,6 +298,14 @@ class TestZeroExternalCapturePipeline(unittest.TestCase):
 
 
 class TestStartupAndCrashDiagnostics(unittest.TestCase):
+    def test_pure_ctypes_monitor_enumeration_and_ui_import(self) -> None:
+        from openglance.privacy_engine import enumerate_monitors
+        import openglance.ui_main  # noqa: F401 - verifies full UI module import without pywin32
+
+        mons = enumerate_monitors()
+        self.assertGreaterEqual(len(mons), 1)
+        self.assertTrue(any(m.is_primary for m in mons))
+
     def test_autostart_command_contains_minimized(self) -> None:
         cmd = get_autostart_command()
         self.assertIn("--minimized", cmd)

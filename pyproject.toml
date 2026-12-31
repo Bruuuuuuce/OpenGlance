@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openglance"
-version = "1.1.0"
+version = "1.1.1"
 description = "Open-source, ultra-low-CPU spatial awareness, 3D head-pose Smart Display, and screen protection utility for Windows (IR & RGB webcams)."
 readme = "README.md"
 license = { text = "MIT" }

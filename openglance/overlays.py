@@ -132,8 +132,8 @@ class MonitorEffectOverlay(QtWidgets.QWidget):
             self.setScreen(sc)
             self.setGeometry(sc.geometry())
         else:
-            l, t, r, b = self.monitor.rect
-            self.setGeometry(l, t, max(1, r - l), max(1, b - t))
+            l, top, r, b = self.monitor.rect
+            self.setGeometry(l, top, max(1, r - l), max(1, b - top))
 
     def apply_command(self, cmd: MonitorOverlayCommand) -> None:
         if cmd.mode == "none":

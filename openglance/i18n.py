@@ -164,5 +164,8 @@ def format_direction(raw_dir: str) -> str:
     return " / ".join(mapped) if mapped else t("正后方")
 
 
+# Alias for modules where 't' is used as a local variable (e.g., ThemeTokens)
+tr = t
+
 # Initialize default locale on import
 set_language("auto")

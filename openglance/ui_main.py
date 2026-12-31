@@ -300,7 +300,7 @@ class MainWindow(QtWidgets.QMainWindow):
             get_config=lambda: self.cfg,
             on_status=lambda st: self.sig_pad_battery.emit(st),
             on_event=lambda rec: self.sig_event_added.emit(rec),
-            on_toast=lambda t, m: self.sig_toast.emit(t, m),
+            on_toast=lambda title, msg: self.sig_toast.emit(title, msg),
         )
         self.pad_battery_monitor.start()
 

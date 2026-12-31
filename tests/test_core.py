@@ -365,7 +365,12 @@ class TestInternationalization(unittest.TestCase):
         for fp in files:
             tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
             for node in ast.walk(tree):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "t" and node.args:
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in ("t", "tr")
+                    and node.args
+                ):
                     arg0 = node.args[0]
                     if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                         keys.add(arg0.value)
@@ -384,6 +389,151 @@ class TestInternationalization(unittest.TestCase):
                     placeholders(data[k]),
                     f"{code} placeholder mismatch for {k!r}",
                 )
+
+    def test_no_i18n_name_shadowing_in_any_module(self) -> None:
+        """Prevent local variables/args from ever shadowing imported i18n 't' or 'tr' helpers."""
+        files = [APP_DIR / "main.py"] + sorted((APP_DIR / "openglance").glob("*.py"))
+        violations = []
+        for fp in files:
+            tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
+            imported = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and "i18n" in node.module:
+                    for alias in node.names:
+                        name = alias.asname or alias.name
+                        if name in ("t", "tr"):
+                            imported.add(name)
+            if not imported:
+                continue
+
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    local_defs = set()
+                    all_args = list(fn.args.posonlyargs) + list(fn.args.args) + list(fn.args.kwonlyargs)
+                    if fn.args.vararg:
+                        all_args.append(fn.args.vararg)
+                    if fn.args.kwarg:
+                        all_args.append(fn.args.kwarg)
+                    for a in all_args:
+                        if a.arg in imported:
+                            local_defs.add(a.arg)
+
+                    def scan_body(node):
+                        for child in ast.iter_child_nodes(node):
+                            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                                continue
+                            if isinstance(child, ast.Name) and child.id in imported and isinstance(child.ctx, ast.Store):
+                                local_defs.add(child.id)
+                            elif isinstance(child, ast.ExceptHandler) and child.name in imported:
+                                local_defs.add(child.name)
+                            scan_body(child)
+
+                    scan_body(fn)
+                    if local_defs:
+                        violations.append(f"{fp.name}::{getattr(fn, 'name', '<lambda>')} shadows {sorted(local_defs)}")
+
+        self.assertEqual(violations, [], f"i18n name shadowing detected: {violations}")
+
+
+class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_language("zh_CN")
+
+    def test_all_pages_widgets_overlays_and_live_language_switch(self) -> None:
+        """Render every page, custom widget, and overlay across all 3 locales to catch paintEvent crashes in CI."""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        from openglance.overlays import MonitorOverlayCommand
+        from openglance.privacy_engine import PrivacyTickState
+        from openglance.ui_main import MainWindow
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        cfg = AppConfig()
+        cfg.master_enabled = False
+        cfg.pad_battery.enabled = False
+
+        with mock.patch("openglance.ui_main.load_config", return_value=cfg), \
+             mock.patch("openglance.ui_main.save_config"), \
+             mock.patch("openglance.ui_main.enumerate_cameras", return_value=[]):
+            w = MainWindow()
+            try:
+                w.resize(1040, 740)
+                w.show()
+                gray = np.full((240, 320), 120, dtype=np.uint8)
+                frame = CameraFrame(
+                    gray=gray,
+                    enhanced=gray,
+                    width=320,
+                    height=240,
+                    is_shared=False,
+                    bit_depth=10,
+                    raw_mean10=420,
+                    timestamp=1.0,
+                    is_color=False,
+                    torch_supported=True,
+                )
+                face = DetectedFace(
+                    bbox=(100, 60, 80, 90),
+                    landmarks=np.array([[120, 90], [160, 90], [140, 110], [125, 130], [155, 130]], dtype=np.float32),
+                    score=0.95,
+                    yaw_deg=14.0,
+                    pitch_deg=-2.0,
+                    area=7200.0,
+                    center_x=140.0,
+                    center_y=105.0,
+                    raw_row=np.zeros(15, dtype=np.float32),
+                    role="primary",
+                )
+                vis = VisionResult(
+                    timestamp=1.0,
+                    width=320,
+                    height=240,
+                    faces=[face],
+                    primary_face=face,
+                    user_present=True,
+                    owner_present=True,
+                    primary_yaw_deg=14.0,
+                    inference_ms=8.5,
+                    pose_backend="fused",
+                    detect_size=(320, 240),
+                )
+
+                for lang in ("zh_CN", "zh_TW", "en_US"):
+                    w._apply_language_change(lang)
+                    for page_idx in range(4):
+                        w._switch_page(page_idx)
+                        if page_idx == 2:
+                            w._on_vision_ui(frame, vis)
+                            w.yaw_gauge.set_values(14.0, 0.0, 16.0, 16.0, 48.0, True, 4.0)
+                            w.yaw_gauge.grab()
+                        app.processEvents()
+                        w.grab()
+
+                    # Paint all overlays (Screen Shield blur, Watermark, Corner Gaze Badge, Presence Countdown)
+                    st = PrivacyTickState(
+                        gaze_icon_active=True,
+                        gaze_icon_direction="Left",
+                        presence_warning_active=True,
+                        presence_countdown_sec=2.5,
+                        watermark_active=True,
+                    )
+                    for m in w.monitors:
+                        st.monitor_commands[m.index] = MonitorOverlayCommand(
+                            mode="blur", intensity="medium", reason="Screen Shield"
+                        )
+                    cfg.watermark.enabled = True
+                    w.overlays.apply(st, cfg)
+                    app.processEvents()
+                    for ov in w.overlays._effects.values():
+                        ov.grab()
+                    for wm in w.overlays._watermarks.values():
+                        wm.grab()
+                    w.overlays._alert.grab()
+                    w.overlays._presence_warn.grab()
+                    w.overlays.hide_all()
+            finally:
+                w._shutdown()
 
 
 if __name__ == "__main__":

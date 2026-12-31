@@ -11,7 +11,7 @@ from typing import List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .config import APP_DIR
-from .i18n import t, ui_font_family
+from .i18n import tr, ui_font_family
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,7 @@ def build_stylesheet(t: ThemeTokens) -> str:
         QMainWindow, QWidget#Root, QWidget#RightWrap, QWidget#ScrollInner, QWidget#ScrollViewport, QStackedWidget {{
             background-color: {t.bg};
             color: {t.text};
-            font-family: "Microsoft YaHei UI", "Segoe UI";
+            font-family: "{ui_font_family()}", "Microsoft YaHei UI", "Segoe UI";
         }}
         QScrollArea {{
             background-color: {t.bg};
@@ -508,7 +508,7 @@ class ModernComboBox(QtWidgets.QComboBox):
         p.drawRoundedRect(r, 8.0, 8.0)
 
         # Crisp HiDPI point-size text matching FieldLabel / StepperControl scale
-        f = QtGui.QFont("Microsoft YaHei UI", 10)
+        f = QtGui.QFont(ui_font_family(), 10)
         f.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
         p.setFont(f)
         p.setPen(QtGui.QColor(t.text))
@@ -988,7 +988,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
-        t = self._theme
+        th = self._theme
         w, h = self.width(), self.height()
         bar = QtCore.QRectF(12, 22, max(20, w - 24), 14)
 
@@ -997,7 +997,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
             return bar.left() + ((clamped + 60.0) / 120.0) * bar.width()
 
         p.setPen(QtCore.Qt.PenStyle.NoPen)
-        p.setBrush(QtGui.QColor("#1E293B" if t.is_dark else "#E2E8F0"))
+        p.setBrush(QtGui.QColor("#1E293B" if th.is_dark else "#E2E8F0"))
         p.drawRoundedRect(bar, 7, 7)
 
         eff_l = min(self._buf_deg, max(0.0, self._left_th - 1.0))
@@ -1011,19 +1011,19 @@ class YawGaugeWidget(QtWidgets.QWidget):
         xr_away = x_of(self._away_th)
 
         # Left & right pure screen zones (cool blue)
-        p.setBrush(QtGui.QColor("#1E3A5F" if t.is_dark else "#BAE6FD"))
+        p.setBrush(QtGui.QColor("#1E3A5F" if th.is_dark else "#BAE6FD"))
         if xl_out > xl_away:
             p.drawRect(QtCore.QRectF(xl_away, bar.top(), xl_out - xl_away, bar.height()))
         if xr_away > xr_out:
             p.drawRect(QtCore.QRectF(xr_out, bar.top(), xr_away - xr_out, bar.height()))
 
         # Center pure screen zone (teal-green)
-        p.setBrush(QtGui.QColor("#115E59" if t.is_dark else "#99F6E4"))
+        p.setBrush(QtGui.QColor("#115E59" if th.is_dark else "#99F6E4"))
         if xr_in > xl_in:
             p.drawRect(QtCore.QRectF(xl_in, bar.top(), xr_in - xl_in, bar.height()))
 
         # Dual-lit boundary buffer bands (bright cyan-teal overlap highlight)
-        buf_c = QtGui.QColor("#0E7490" if t.is_dark else "#67E8F9")
+        buf_c = QtGui.QColor("#0E7490" if th.is_dark else "#67E8F9")
         p.setBrush(buf_c)
         if xl_in > xl_out:
             p.drawRect(QtCore.QRectF(xl_out, bar.top(), xl_in - xl_out, bar.height()))
@@ -1032,40 +1032,41 @@ class YawGaugeWidget(QtWidgets.QWidget):
 
         # Subtle 0° calibrated center tick mark
         x0 = x_of(0.0)
-        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 110) if t.is_dark else QtGui.QColor(15, 23, 42, 90), 1.2))
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 110) if th.is_dark else QtGui.QColor(15, 23, 42, 90), 1.2))
         p.drawLine(QtCore.QPointF(x0, bar.top() - 2), QtCore.QPointF(x0, bar.bottom() + 2))
 
-        p.setPen(QtGui.QColor(t.text_muted))
+        p.setPen(QtGui.QColor(th.text_muted))
         p.setFont(QtGui.QFont(ui_font_family(), 8.5))
-        p.drawText(int(xl_away), 15, t("左屏"))
-        p.drawText(int((xl_in + xr_in) / 2 - 14), 15, t("中屏"))
-        p.drawText(int(xr_away - 28), 15, t("右屏"))
+        align_c = QtCore.Qt.AlignmentFlag.AlignCenter
+        p.drawText(QtCore.QRectF(xl_away, 2, max(36.0, xl_out - xl_away), 16), align_c, tr("左屏"))
+        p.drawText(QtCore.QRectF(xl_in, 2, max(44.0, xr_in - xl_in), 16), align_c, tr("中屏"))
+        p.drawText(QtCore.QRectF(xr_out, 2, max(36.0, xr_away - xr_out), 16), align_c, tr("右屏"))
         if eff_l > 0.2:
-            p.setPen(QtGui.QColor("#22D3EE" if t.is_dark else "#0891B2"))
-            p.drawText(int((xl_out + xl_in) / 2 - 12), 15, t("边缘"))
+            p.setPen(QtGui.QColor("#22D3EE" if th.is_dark else "#0891B2"))
+            p.drawText(QtCore.QRectF((xl_out + xl_in) / 2 - 22, 2, 44, 16), align_c, tr("边缘"))
         if eff_r > 0.2:
-            p.setPen(QtGui.QColor("#22D3EE" if t.is_dark else "#0891B2"))
-            p.drawText(int((xr_in + xr_out) / 2 - 12), 15, t("边缘"))
+            p.setPen(QtGui.QColor("#22D3EE" if th.is_dark else "#0891B2"))
+            p.drawText(QtCore.QRectF((xr_in + xr_out) / 2 - 22, 2, 44, 16), align_c, tr("边缘"))
 
         rel = self._yaw - self._center
         px = x_of(rel)
-        p.setBrush(QtGui.QColor(t.accent) if self._present else QtGui.QColor(t.text_muted))
+        p.setBrush(QtGui.QColor(th.accent) if self._present else QtGui.QColor(th.text_muted))
         p.setPen(QtGui.QPen(QtGui.QColor("#FFFFFF"), 2))
         p.drawEllipse(QtCore.QPointF(px, bar.center().y()), 7.5, 7.5)
 
         zone_tag = ""
         if self._present:
             if abs(rel) > self._away_th:
-                zone_tag = t(" · 离屏")
+                zone_tag = tr(" · 离屏")
             elif eff_l > 0 and -(self._left_th + eff_l) <= rel <= -(self._left_th - eff_l):
-                zone_tag = t(" · 左+中边缘缓冲")
+                zone_tag = tr(" · 左+中边缘缓冲")
             elif eff_r > 0 and (self._right_th - eff_r) <= rel <= (self._right_th + eff_r):
-                zone_tag = t(" · 中+右边缘缓冲")
+                zone_tag = tr(" · 中+右边缘缓冲")
 
-        p.setPen(QtGui.QColor(t.text_sub))
+        p.setPen(QtGui.QColor(th.text_sub))
         p.setFont(QtGui.QFont(ui_font_family(), 9))
         txt = (
-            t(
+            tr(
                 "相对偏航：{rel:+.1f}°{zone}（原始 {raw:+.1f}°，基准 {center:+.1f}°）",
                 rel=rel,
                 zone=zone_tag,
@@ -1073,7 +1074,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
                 center=self._center,
             )
             if self._present
-            else t("未检测到人脸")
+            else tr("未检测到人脸")
         )
         p.drawText(12, h - 4, txt)
         p.end()

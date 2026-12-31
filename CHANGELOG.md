@@ -4,6 +4,13 @@ All notable changes to **OpenGlance** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+- **Preview & Calibration Crash Fix**: Fixed `TypeError: 'ThemeTokens' object is not callable` in `YawGaugeWidget.paintEvent` caused by local variable `t = self._theme` shadowing the imported `i18n.t` helper; switched `theme.py` to `tr` alias, eliminated all remaining variable shadowing risks across modules, and centered multi-language yaw zone labels cleanly.
+- **Locale-Aware Typography**: Updated `build_stylesheet` and `ModernComboBox` to follow the active locale's native Windows UI font (`Segoe UI` / `Microsoft JhengHei UI` / `Microsoft YaHei UI`).
+- **Regression Prevention in CI**: Added an AST static test blocking any future local shadowing of `i18n.t`/`tr`, plus a full headless Qt UI & overlay paint test exercising all 4 pages, custom widgets, and overlays across all 3 locales (`zh_CN`, `zh_TW`, `en_US`).
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

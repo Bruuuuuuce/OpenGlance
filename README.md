@@ -6,13 +6,14 @@ English | [简体中文](README.zh-CN.md)
 
 [![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#installation)
 [![Cameras](https://img.shields.io/badge/cameras-Windows%20Hello%20IR%20%7C%20RGB%20%7C%20Virtual-14B8A6)](#camera-compatibility)
+[![Languages](https://img.shields.io/badge/UI-English%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20%E7%B9%81%E9%AB%94-0EA5E9)](#key-features)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#option-2-run-or-build-from-source)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
 ---
 
 <p align="center">
-  <img src="docs/images/ui-overview-dark.png" alt="OpenGlance Dark Mode — Safety & Presence Overview" width="49%" />
+  <img src="docs/images/ui-overview-en-dark.png" alt="OpenGlance Dark Mode (English) — Safety & Presence Overview" width="49%" />
   <img src="docs/images/ui-preview-light.png" alt="OpenGlance Light Mode — Live Preview & Camera Switcher" width="49%" />
 </p>
 
@@ -46,7 +47,8 @@ Running **100% locally on your CPU** at **< 1.5% background utilization**, OpenG
 - **Zero-External-Hardware Snapshots & Extensible Notifications**
   - **Built-In Capture**: Saves snapshots from your active monitoring camera (annotated, raw, or both). On dual-camera laptops running low-power IR sensing, optionally enables **On-Demand Secondary RGB Capture** to wake your built-in Color/USB webcam for 1–3 high-resolution photos (`1080p`/`720p`) and immediately close it.
   - **Notifications & Optional Extensions**: Pluggable `NotificationChannel` interface with built-in **Feishu** (Webhook card + image upload without `chat_id`) and **Generic JSON Webhook** (Home Assistant, n8n, Bark, Slack/Discord/DingTalk/WeCom relays), plus optional external ADB capture script hooks (`scripts/adb_photo_example.ps1`) and Android battery monitoring.
-- **Everyday Desktop Polish**
+- **Everyday Desktop Polish & Multi-Language UI**
+  - **Built-in Localization (`English`, `简体中文`, `繁體中文`)**: Automatically matches your Windows display language, supports live zero-restart switching in the sidebar or settings, and auto-discovers community JSON translations dropped into `locales/`.
   - Adaptive Light / Dark / Follow-System themes, per-user Windows login autostart (no UAC required), silent tray startup, single-instance guard, global hotkeys, and local `data/crash.log` diagnostics.
 
 ---
@@ -70,8 +72,6 @@ Running **100% locally on your CPU** at **< 1.5% background utilization**, OpenG
 3. Double-click **`OpenGlance.exe`**.
 
 > **Windows SmartScreen Note:** Community open-source releases do not include a paid EV code-signing certificate, so Windows Defender SmartScreen may display a prompt on first launch. You can verify the download against `SHA256SUMS.txt`, inspect the automated build logs in [GitHub Actions](https://github.com/Bruuuuuuce/OpenGlance/actions), click **More info → Run anyway**, or build from source below.
->
-> **UI Language Note:** The desktop UI in `v1.0.0` is currently in Simplified Chinese (`简体中文`); full English UI localization is planned for `v1.1`.
 
 ### Option 2: Run or Build from Source
 
@@ -158,6 +158,10 @@ register_notification_channel(TelegramChannel())
 
 Or enable **Generic Webhook** in the UI to POST structured JSON payloads directly to Home Assistant, n8n, Bark, Slack, Discord, or custom relays without writing code.
 
+### Adding a New UI Language
+
+OpenGlance auto-discovers JSON locale files in [`locales/`](locales/). To contribute a new language (e.g., Japanese `ja_JP.json`), copy `locales/en_US.json`, update `_meta.code` / `_meta.name`, translate the values, and drop it into `locales/` — no code changes or rebuild required.
+
 ---
 
 ## Privacy & Security
@@ -171,7 +175,8 @@ Or enable **Generic Webhook** in the UI to POST structured JSON payloads directl
 ## Roadmap
 
 - [x] `v1.0.0`: Multi-camera support (Windows Hello IR + RGB/USB + Virtual), 3D head-pose Smart Display, zero-conflict Passkey handoff, zero-external-hardware RGB burst capture, Windows autostart, standalone portable Release bundle.
-- [ ] `v1.1.0`: Full English / Simplified Chinese runtime UI localization (`i18n`), MSIX / Winget distribution option, additional built-in notification channels (Telegram / Discord / Bark).
+- [x] `v1.1.0`: Runtime multi-language UI (`English` / `简体中文` / `繁體中文`) with automatic OS language detection, zero-restart switching, and extensible JSON locale packs (`locales/*.json`).
+- [ ] `v1.2.0`: MSIX / Winget distribution option, additional built-in notification channels (Telegram / Discord / Bark), and optional cross-platform desktop exploration.
 
 ---
 

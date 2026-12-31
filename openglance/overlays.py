@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .config import AppConfig
+from .i18n import t, ui_font_family
 from .privacy_engine import MonitorInfo, MonitorOverlayCommand, PrivacyTickState
 from .theme import resolve_theme
 
@@ -187,12 +188,12 @@ class MonitorEffectOverlay(QtWidgets.QWidget):
             p.fillRect(self.rect(), QtGui.QColor(14, 18, 26, alpha_tint))
             if self._reason in ("Screen Shield", "Privacy Guard"):
                 p.setPen(QtGui.QColor(255, 255, 255, 205))
-                f = QtGui.QFont("Microsoft YaHei UI", 16, QtGui.QFont.Weight.DemiBold)
+                f = QtGui.QFont(ui_font_family(), 16, QtGui.QFont.Weight.DemiBold)
                 p.setFont(f)
                 p.drawText(
                     self.rect(),
                     QtCore.Qt.AlignmentFlag.AlignCenter,
-                    "屏幕保护已开启\n按 Ctrl+Alt+B 可临时恢复",
+                    t("屏幕保护已开启\n按 Ctrl+Alt+B 可临时恢复"),
                 )
         p.end()
 
@@ -262,7 +263,7 @@ class WatermarkOverlay(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
         alpha = int(round(255 * (self._opacity / 100.0)))
         p.setPen(QtGui.QColor(220, 230, 240, alpha))
-        font = QtGui.QFont("Microsoft YaHei UI", self._font_size, QtGui.QFont.Weight.DemiBold)
+        font = QtGui.QFont(ui_font_family(), self._font_size, QtGui.QFont.Weight.DemiBold)
         p.setFont(font)
 
         fm = QtGui.QFontMetrics(font)
@@ -303,9 +304,10 @@ class PrivacyAlertOverlay(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
     def _anchor_key(self) -> str:
-        d = self._direction
-        has_l = "左" in d
-        has_r = "右" in d
+        d = self._direction or ""
+        dl = d.lower()
+        has_l = ("左" in d) or ("left" in dl)
+        has_r = ("右" in d) or ("right" in dl)
         if has_l and not has_r:
             return "left"
         if has_r and not has_l:
@@ -510,12 +512,12 @@ class PresenceWarningOverlay(QtWidgets.QWidget):
                 self.hide()
             return
         action_map = {
-            "lock": "自动锁定屏幕",
-            "screen_off": "自动关闭显示器",
-            "dim": "自动调暗屏幕",
+            "lock": t("自动锁定屏幕"),
+            "screen_off": t("自动关闭显示器"),
+            "dim": t("自动调暗屏幕"),
         }
         self._countdown = state.presence_countdown_sec
-        self._action_label = action_map.get(cfg.presence.action, "自动锁屏")
+        self._action_label = action_map.get(cfg.presence.action, t("自动锁定屏幕"))
 
         if not self.isVisible():
             self._position_on_primary()
@@ -533,11 +535,11 @@ class PresenceWarningOverlay(QtWidgets.QWidget):
         p.setPen(QtGui.QPen(QtGui.QColor(20, 184, 166, 220), 1.4))
         p.drawRoundedRect(rect, 12, 12)
         p.setPen(QtGui.QColor(241, 245, 249))
-        p.setFont(QtGui.QFont("Microsoft YaHei UI", 10, QtGui.QFont.Weight.DemiBold))
+        p.setFont(QtGui.QFont(ui_font_family(), 10, QtGui.QFont.Weight.DemiBold))
         p.drawText(
             rect,
             QtCore.Qt.AlignmentFlag.AlignCenter,
-            f"未检测到用户 · {self._countdown:.1f} 秒后{self._action_label}",
+            t("未检测到用户 · {sec:.1f} 秒后{action}", sec=self._countdown, action=self._action_label),
         )
         p.end()
 

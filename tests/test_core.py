@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import ast
+import json
+import string
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,8 +11,9 @@ from unittest import mock
 import numpy as np
 
 from openglance.camera_bridge import CameraFrame, IrCameraBridge
-from openglance.config import AppConfig, MODELS_DIR
+from openglance.config import APP_DIR, LOCALES_DIR, AppConfig, MODELS_DIR
 from openglance.head_pose import AdaptivePoseKalman
+from openglance.i18n import available_locales, format_direction, get_effective_language, set_language, t
 from openglance.notifier import (
     DEFAULT_NOTIFICATION_CHANNELS,
     AlertMessage,
@@ -331,6 +335,55 @@ class TestStartupAndCrashDiagnostics(unittest.TestCase):
                 text = crash_p.read_text(encoding="utf-8")
                 self.assertIn("synthetic_test_error", text)
                 self.assertIn("unit_test", text)
+
+
+class TestInternationalization(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_language("zh_CN")
+
+    def test_language_switching_and_directions(self) -> None:
+        codes = [c for c, _ in available_locales()]
+        self.assertIn("zh_CN", codes)
+        self.assertIn("zh_TW", codes)
+        self.assertIn("en_US", codes)
+
+        self.assertEqual(set_language("en_US"), "en_US")
+        self.assertEqual(get_effective_language(), "en_US")
+        self.assertEqual(t("安全感知"), "Safety & Presence")
+        self.assertEqual(format_direction("左侧 / 右侧"), "Left / Right")
+
+        self.assertEqual(set_language("zh_TW"), "zh_TW")
+        self.assertEqual(t("系统与自启动"), "系統與自動啟動")
+        self.assertEqual(format_direction("左侧"), "左側")
+
+        self.assertEqual(set_language("zh_CN"), "zh_CN")
+        self.assertEqual(t("安全感知"), "安全感知")
+
+    def test_all_t_keys_exist_with_matching_placeholders(self) -> None:
+        keys = set()
+        files = [APP_DIR / "main.py"] + sorted((APP_DIR / "openglance").glob("*.py"))
+        for fp in files:
+            tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "t" and node.args:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        keys.add(arg0.value)
+
+        def placeholders(s: str):
+            return sorted({fn for _, fn, _, _ in string.Formatter().parse(s) if fn is not None})
+
+        for code in ("zh_CN", "zh_TW", "en_US"):
+            data = json.loads((LOCALES_DIR / f"{code}.json").read_text(encoding="utf-8"))
+            loc_keys = {k for k in data if k != "_meta"}
+            missing = sorted(keys - loc_keys)
+            self.assertEqual(missing, [], f"{code} missing keys: {missing[:10]}")
+            for k in sorted(keys):
+                self.assertEqual(
+                    placeholders(k),
+                    placeholders(data[k]),
+                    f"{code} placeholder mismatch for {k!r}",
+                )
 
 
 if __name__ == "__main__":

@@ -22,6 +22,13 @@ from .config import (
     load_config,
     save_config,
 )
+from .i18n import (
+    available_locales,
+    get_effective_language,
+    set_language,
+    t,
+    ui_font_family,
+)
 from .startup import (
     is_autostart_enabled,
     open_camera_privacy_settings,
@@ -219,13 +226,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.cfg: AppConfig = load_config()
+        set_language(self.cfg.language)
         self.monitors: List[MonitorInfo] = enumerate_monitors()
         self.vision_engine = VisionEngine()
         self.privacy_engine = PrivacyEngine(self.monitors)
         self.overlays = OverlayManager(self.monitors)
         self.notifier = CaptureNotifier(
             on_event=lambda rec: self.sig_event_added.emit(rec),
-            on_toast=lambda t, m: self.sig_toast.emit(t, m),
+            on_toast=lambda title, msg: self.sig_toast.emit(title, msg),
         )
 
         self._theme: ThemeTokens = resolve_theme(self.cfg.theme)
@@ -261,6 +269,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._ico_path = ensure_app_ico()
         self.setWindowIcon(build_brand_icon("teal"))
 
+        self._connect_core_signals()
         self._build_ui()
         self._build_tray()
         self._bind_signals()
@@ -282,7 +291,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.cfg.master_enabled:
             if is_workstation_locked():
                 self._session_locked = True
-                self._on_camera_status_ui("系统锁屏中 · 已释放红外摄像头", False)
+                self._on_camera_status_ui(t("系统锁屏中 · 已释放摄像头"), False)
             else:
                 self.camera.start()
 
@@ -337,6 +346,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Update dynamic status colors
         self._refresh_theme_button()
+        self._refresh_language_button()
         self._apply_cam_status_color()
         self._apply_pad_battery_ui()
         pv_bg = "#080C12" if new_t.is_dark else "#0F172A"
@@ -356,12 +366,59 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_theme(force=True)
 
     def _refresh_theme_button(self) -> None:
+        mode_lbl = t("深") if self._theme.is_dark else t("浅")
         labels = {
-            "system": f"主题：跟随系统（{'深' if self._theme.is_dark else '浅'}）",
-            "dark": "主题：深色",
-            "light": "主题：浅色",
+            "system": t("主题：跟随系统（{mode}）", mode=mode_lbl),
+            "dark": t("主题：深色"),
+            "light": t("主题：浅色"),
         }
-        self.btn_theme.setText(labels.get(self.cfg.theme, "主题：跟随系统"))
+        self.btn_theme.setText(labels.get(self.cfg.theme, t("主题：跟随系统")))
+
+    def _refresh_language_button(self) -> None:
+        if not hasattr(self, "btn_lang"):
+            return
+        eff = get_effective_language()
+        eff_short = {"zh_CN": "简", "zh_TW": "繁", "en_US": "EN"}.get(eff, eff)
+        sel = self.cfg.language
+        if sel == "auto":
+            self.btn_lang.setText(t("语言：自动（{lang}）", lang=eff_short))
+        else:
+            name_map = dict(available_locales())
+            self.btn_lang.setText(t("语言：{lang}", lang=name_map.get(sel, sel)))
+
+    def _cycle_language(self) -> None:
+        order = ["auto"] + [code for code, _name in available_locales()]
+        cur = self.cfg.language if self.cfg.language in order else "auto"
+        nxt = order[(order.index(cur) + 1) % len(order)]
+        self._apply_language_change(nxt)
+
+    def _apply_language_change(self, new_lang: str) -> None:
+        if new_lang == self.cfg.language:
+            return
+        self.cfg.language = new_lang
+        save_config(self.cfg)
+        set_language(new_lang)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            font = QtGui.QFont(ui_font_family(), 10)
+            font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
+            font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
+            app.setFont(font)
+
+        prev_page = self.pages.currentIndex() if hasattr(self, "pages") else 0
+        prev_cam_txt = self.lbl_cam_status.text() if hasattr(self, "lbl_cam_status") else ""
+        self.monitors = enumerate_monitors()
+        self.privacy_engine.monitors = self.monitors
+
+        self._build_ui()
+        self._bind_signals()
+        self._rebuild_tray_menu()
+        self._sync_ui_from_config()
+        self._apply_theme(force=True)
+        self._switch_page(prev_page)
+        if hasattr(self, "camera") and self.camera is not None:
+            self._on_camera_status_ui(self.camera.status_text or prev_cam_txt, self._cam_ok)
+        self._check_glance_conflict()
 
     def _apply_cam_status_color(self) -> None:
         col = self._theme.accent if self._cam_ok else self._theme.amber
@@ -405,21 +462,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
         top_row = QtWidgets.QHBoxLayout()
         top_row.setSpacing(8)
-        self.btn_master = QtWidgets.QPushButton("暂停感知")
+        self.btn_master = QtWidgets.QPushButton(t("暂停感知"))
         self.btn_master.setObjectName("MasterBtn")
         self.btn_master.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_master.clicked.connect(self._toggle_master)
 
-        self.btn_snooze = QtWidgets.QPushButton("小睡")
+        self.btn_snooze = QtWidgets.QPushButton(t("小睡"))
         self.btn_snooze.setObjectName("SecondaryBtn")
-        self.btn_snooze.setFixedWidth(74)
+        self.btn_snooze.setMinimumWidth(90)
         self.btn_snooze.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         snooze_menu = QtWidgets.QMenu(self)
         for mins in (5, 15, 30, 60):
-            act = snooze_menu.addAction(f"暂停 {mins} 分钟")
+            act = snooze_menu.addAction(t("暂停 {mins} 分钟", mins=mins))
             act.triggered.connect(lambda _=False, m=mins: self._snooze_minutes(m))
         snooze_menu.addSeparator()
-        snooze_menu.addAction("立即恢复").triggered.connect(lambda: self._snooze_minutes(0))
+        snooze_menu.addAction(t("立即恢复")).triggered.connect(lambda: self._snooze_minutes(0))
         self.btn_snooze.setMenu(snooze_menu)
         top_row.addWidget(self.btn_master, 1)
         top_row.addWidget(self.btn_snooze, 0)
@@ -429,10 +486,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.radar = GlanceRadarWidget()
         sb.addWidget(self.radar)
 
-        self.lbl_radar_title = QtWidgets.QLabel("初始化中...")
+        self.lbl_radar_title = QtWidgets.QLabel(t("初始化中..."))
         self.lbl_radar_title.setObjectName("CardTitle")
         self.lbl_radar_title.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self.lbl_radar_detail = QtWidgets.QLabel("正在连接摄像头")
+        self.lbl_radar_detail = QtWidgets.QLabel(t("正在连接摄像头"))
         self.lbl_radar_detail.setObjectName("CardSub")
         self.lbl_radar_detail.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.lbl_radar_detail.setWordWrap(True)
@@ -444,12 +501,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # Nav items
         self.nav_buttons: List[QtWidgets.QPushButton] = []
         for label, idx in [
-            ("安全感知", 0),
-            ("记录与通知", 1),
-            ("预览与校准", 2),
-            ("事件日志", 3),
+            (t("安全感知"), 0),
+            (t("记录与通知"), 1),
+            (t("预览与校准"), 2),
+            (t("事件日志"), 3),
         ]:
-            b = QtWidgets.QPushButton(label)
+            b = QtWidgets.QPushButton(label.replace("&", "&&"))
             b.setObjectName("NavBtn")
             b.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, i=idx: self._switch_page(i))
@@ -458,18 +515,24 @@ class MainWindow(QtWidgets.QMainWindow):
 
         sb.addStretch(1)
 
-        # Theme switcher button (Follow System / Dark / Light)
-        self.btn_theme = QtWidgets.QPushButton("主题：跟随系统")
+        # Theme & Language quick switcher buttons
+        self.btn_theme = QtWidgets.QPushButton(t("主题：跟随系统"))
         self.btn_theme.setObjectName("SecondaryBtn")
         self.btn_theme.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.btn_theme.clicked.connect(self._cycle_theme)
         sb.addWidget(self.btn_theme)
 
-        self.lbl_pad_battery = QtWidgets.QLabel("平板电量：检测中...")
+        self.btn_lang = QtWidgets.QPushButton(t("语言：自动（{lang}）", lang="简"))
+        self.btn_lang.setObjectName("SecondaryBtn")
+        self.btn_lang.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.btn_lang.clicked.connect(self._cycle_language)
+        sb.addWidget(self.btn_lang)
+
+        self.lbl_pad_battery = QtWidgets.QLabel(t("外置设备电量：检测中..."))
         self.lbl_pad_battery.setWordWrap(True)
-        self.lbl_cam_status = QtWidgets.QLabel("摄像头启动中...")
+        self.lbl_cam_status = QtWidgets.QLabel(t("摄像头启动中..."))
         self.lbl_cam_status.setWordWrap(True)
-        lbl_hk = QtWidgets.QLabel(f"Ctrl+Alt+B 解除模糊 · Ctrl+Alt+P 暂停\n{__app_name__} v{__version__}")
+        lbl_hk = QtWidgets.QLabel(t("Ctrl+Alt+B 解除模糊 · Ctrl+Alt+P 暂停\n{app} v{ver}", app=__app_name__, ver=__version__))
         lbl_hk.setObjectName("FieldHint")
         lbl_hk.setWordWrap(True)
         sb.addWidget(self.lbl_pad_battery)
@@ -489,10 +552,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.conflict_bar.setObjectName("ConflictBar")
         cb = QtWidgets.QHBoxLayout(self.conflict_bar)
         cb.setContentsMargins(12, 8, 12, 8)
-        lbl_cf = QtWidgets.QLabel("检测到 Glance 正在运行，可能争抢红外摄像头导致闪烁。")
+        lbl_cf = QtWidgets.QLabel(t("检测到 Glance 正在运行，可能争抢红外摄像头导致闪烁。"))
         lbl_cf.setObjectName("ConflictText")
         lbl_cf.setWordWrap(True)
-        btn_kill_g = QtWidgets.QPushButton("关闭 Glance")
+        btn_kill_g = QtWidgets.QPushButton(t("关闭 Glance"))
         btn_kill_g.setObjectName("SecondaryBtn")
         btn_kill_g.clicked.connect(self._stop_original_glance)
         cb.addWidget(lbl_cf, 1)
@@ -527,125 +590,125 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 8, 16)
         v.setSpacing(14)
 
-        t = QtWidgets.QLabel("安全感知")
-        t.setObjectName("PageTitle")
-        s = QtWidgets.QLabel("在席检测、注视防护、智能遮蔽与多屏显示联动。")
+        title_lbl = QtWidgets.QLabel(t("安全感知"))
+        title_lbl.setObjectName("PageTitle")
+        s = QtWidgets.QLabel(t("在席检测、注视防护、智能遮蔽与多屏显示联动。"))
         s.setObjectName("PageSub")
-        v.addWidget(t)
+        v.addWidget(title_lbl)
         v.addWidget(s)
 
         # 1. Presence
         self.sw_presence = ToggleSwitch()
         card_pres, lp = create_card(
-            "Presence（在席检测）",
-            "离开工位超过设定时长后自动执行锁屏、息屏或调暗。",
+            t("Presence（在席检测）"),
+            t("离开工位超过设定时长后自动执行锁屏、息屏或调暗。"),
             self.sw_presence,
             collapsible=True,
         )
         self.card_pres = card_pres
 
         self.cb_pres_action = ModernComboBox()
-        self.cb_pres_action.addItem("锁定屏幕", "lock")
-        self.cb_pres_action.addItem("关闭显示器", "screen_off")
-        self.cb_pres_action.addItem("调暗屏幕", "dim")
-        lp.addWidget(row_widget("离席后执行动作", self.cb_pres_action))
+        self.cb_pres_action.addItem(t("锁定屏幕"), "lock")
+        self.cb_pres_action.addItem(t("关闭显示器"), "screen_off")
+        self.cb_pres_action.addItem(t("调暗屏幕"), "dim")
+        lp.addWidget(row_widget(t("离席后执行动作"), self.cb_pres_action))
 
         self.sp_pres_delay = StepperControl(is_float=False)
         self.sp_pres_delay.setRange(5, 600)
         self.sp_pres_delay.setSingleStep(5)
-        self.sp_pres_delay.setSuffix(" 秒")
-        lp.addWidget(row_widget("离席延迟时间", self.sp_pres_delay))
+        self.sp_pres_delay.setSuffix(t(" 秒"))
+        lp.addWidget(row_widget(t("离席延迟时间"), self.sp_pres_delay))
 
         self.cb_pres_mode = ModernComboBox()
-        self.cb_pres_mode.addItem("检测是否在场", "presence")
-        self.cb_pres_mode.addItem("检测是否注视屏幕", "attention")
-        lp.addWidget(row_widget("判定模式", self.cb_pres_mode))
+        self.cb_pres_mode.addItem(t("检测是否在场"), "presence")
+        self.cb_pres_mode.addItem(t("检测是否注视屏幕"), "attention")
+        lp.addWidget(row_widget(t("判定模式"), self.cb_pres_mode))
 
         self.sw_pres_fade = ToggleSwitch()
-        lp.addWidget(row_widget("触发前渐暗过渡与倒计时", self.sw_pres_fade))
+        lp.addWidget(row_widget(t("触发前渐暗过渡与倒计时"), self.sw_pres_fade))
 
         self.sp_pres_warn = StepperControl(is_float=False)
         self.sp_pres_warn.setRange(0, 15)
         self.sp_pres_warn.setSingleStep(1)
-        self.sp_pres_warn.setSuffix(" 秒")
-        self.row_pres_warn = row_widget("提前预警时长", self.sp_pres_warn)
+        self.sp_pres_warn.setSuffix(t(" 秒"))
+        self.row_pres_warn = row_widget(t("提前预警时长"), self.sp_pres_warn)
         lp.addWidget(self.row_pres_warn)
         v.addWidget(card_pres)
 
         # 2. Unified Attention Guard (Onlooker Alert + Screen Shield + Watermark)
         self.sw_alert = ToggleSwitch()
         card_ag, lag = create_card(
-            "Attention Guard（注视防护与智能遮蔽）",
-            "统一设定离席与注视时长，联动触发全屏模糊、顶部提醒、提示音与屏幕水印。",
+            t("Attention Guard（注视防护与智能遮蔽）"),
+            t("统一设定离席与注视时长，联动触发全屏模糊、顶部提醒、提示音与屏幕水印。"),
             self.sw_alert,
             collapsible=True,
         )
         self.card_ag = card_ag
 
-        lag.addWidget(make_section_header("触发条件"))
+        lag.addWidget(make_section_header(t("触发条件")))
 
         self.cb_alert_scope = ModernComboBox()
-        self.cb_alert_scope.addItem("仅本人离席后生效（推荐）", "away_only")
-        self.cb_alert_scope.addItem("全天候（在席与离席均生效）", "always")
-        lag.addWidget(row_widget("遮蔽生效时机", self.cb_alert_scope, "边角视线图标在席与离席均可轻提示"))
+        self.cb_alert_scope.addItem(t("仅本人离席后生效（推荐）"), "away_only")
+        self.cb_alert_scope.addItem(t("全天候（在席与离席均生效）"), "always")
+        lag.addWidget(row_widget(t("遮蔽生效时机"), self.cb_alert_scope, t("边角视线图标在席与离席均可轻提示")))
 
         self.sp_away_confirm = StepperControl(is_float=False)
         self.sp_away_confirm.setRange(0, 300)
         self.sp_away_confirm.setSingleStep(1)
-        self.sp_away_confirm.setSuffix(" 秒")
+        self.sp_away_confirm.setSuffix(t(" 秒"))
         self.row_away_confirm = row_widget(
-            "离席确认时长",
+            t("离席确认时长"),
             self.sp_away_confirm,
-            "未检测到本人超过此时长后进入离席值守（与记录通知共用）",
+            t("未检测到本人超过此时长后进入离席值守（与记录通知共用）"),
         )
         lag.addWidget(self.row_away_confirm)
 
         self.sp_alert_dwell = StepperControl(is_float=True)
         self.sp_alert_dwell.setRange(0.2, 30.0)
         self.sp_alert_dwell.setSingleStep(0.5)
-        self.sp_alert_dwell.setSuffix(" 秒")
-        lag.addWidget(row_widget("持续注视触发时长", self.sp_alert_dwell, "达此时长触发模糊遮蔽与提醒"))
+        self.sp_alert_dwell.setSuffix(t(" 秒"))
+        lag.addWidget(row_widget(t("持续注视触发时长"), self.sp_alert_dwell, t("达此时长触发模糊遮蔽与提醒")))
 
         self.sp_guard_unblur = StepperControl(is_float=True)
         self.sp_guard_unblur.setRange(0.5, 30.0)
         self.sp_guard_unblur.setSingleStep(0.5)
-        self.sp_guard_unblur.setSuffix(" 秒")
-        lag.addWidget(row_widget("离开后恢复延迟", self.sp_guard_unblur, "对方移开后保持时长；本人回座立即恢复"))
+        self.sp_guard_unblur.setSuffix(t(" 秒"))
+        lag.addWidget(row_widget(t("离开后恢复延迟"), self.sp_guard_unblur, t("对方移开后保持时长；本人回座立即恢复")))
 
         self.sw_alert_look = ToggleSwitch()
-        lag.addWidget(row_widget("仅在对方朝向屏幕时触发", self.sw_alert_look, "过滤短时路过"))
+        lag.addWidget(row_widget(t("仅在对方朝向屏幕时触发"), self.sw_alert_look, t("过滤短时路过")))
 
         self.sw_alert_owner = ToggleSwitch()
-        lag.addWidget(row_widget("启用本人身份识别", self.sw_alert_owner, "区分本人与非本人，需先在「预览与校准」录入"))
+        lag.addWidget(row_widget(t("启用本人身份识别"), self.sw_alert_owner, t("区分本人与非本人，需先在「预览与校准」录入")))
 
-        lag.addWidget(make_section_header("联动响应"))
+        lag.addWidget(make_section_header(t("联动响应")))
 
         self.sw_guard = ToggleSwitch()
-        lag.addWidget(row_widget("整体模糊遮蔽（Screen Shield）", self.sw_guard, "按 Ctrl+Alt+B 可临时恢复"))
+        lag.addWidget(row_widget(t("整体模糊遮蔽（Screen Shield）"), self.sw_guard, t("按 Ctrl+Alt+B 可临时恢复")))
 
         self.box_shield_opts, lsh = make_sub_panel()
         self.cb_guard_int = ModernComboBox()
-        self.cb_guard_int.addItem("轻度模糊", "light")
-        self.cb_guard_int.addItem("中度模糊", "medium")
-        self.cb_guard_int.addItem("重度模糊", "heavy")
-        lsh.addWidget(row_widget("模糊强度", self.cb_guard_int))
+        self.cb_guard_int.addItem(t("轻度模糊"), "light")
+        self.cb_guard_int.addItem(t("中度模糊"), "medium")
+        self.cb_guard_int.addItem(t("重度模糊"), "heavy")
+        lsh.addWidget(row_widget(t("模糊强度"), self.cb_guard_int))
 
         self.cb_guard_mon = ModernComboBox()
-        self.cb_guard_mon.addItem(f"全部显示器（共 {len(self.monitors)} 块）", "all")
-        self.cb_guard_mon.addItem("仅主显示器", "primary")
-        lsh.addWidget(row_widget("覆盖范围", self.cb_guard_mon))
+        self.cb_guard_mon.addItem(t("全部显示器（共 {cnt} 块）", cnt=len(self.monitors)), "all")
+        self.cb_guard_mon.addItem(t("仅主显示器"), "primary")
+        lsh.addWidget(row_widget(t("覆盖范围"), self.cb_guard_mon))
 
         self.sw_guard_away = ToggleSwitch()
-        lsh.addWidget(row_widget("本人移开视线时自动模糊", self.sw_guard_away))
+        lsh.addWidget(row_widget(t("本人移开视线时自动模糊"), self.sw_guard_away))
 
         self.sp_guard_away_sec = StepperControl(is_float=True)
         self.sp_guard_away_sec.setRange(0.5, 30.0)
         self.sp_guard_away_sec.setSingleStep(0.5)
-        self.sp_guard_away_sec.setSuffix(" 秒")
-        self.row_guard_away_sec = row_widget("移开视线触发时长", self.sp_guard_away_sec)
+        self.sp_guard_away_sec.setSuffix(t(" 秒"))
+        self.row_guard_away_sec = row_widget(t("移开视线触发时长"), self.sp_guard_away_sec)
         lsh.addWidget(self.row_guard_away_sec)
 
-        btn_test_blur = QtWidgets.QPushButton("预览模糊效果（3 秒自动恢复）")
+        btn_test_blur = QtWidgets.QPushButton(t("预览模糊效果（3 秒自动恢复）"))
         btn_test_blur.setObjectName("SecondaryBtn")
         btn_test_blur.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_blur.clicked.connect(self._preview_blur_3s)
@@ -653,64 +716,64 @@ class MainWindow(QtWidgets.QMainWindow):
         lag.addWidget(self.box_shield_opts)
 
         self.sw_alert_badge = ToggleSwitch()
-        lag.addWidget(row_widget("屏幕边角视线图标", self.sw_alert_badge, "在席/离席均生效 · 随来向显示在对应边角"))
+        lag.addWidget(row_widget(t("屏幕边角视线图标"), self.sw_alert_badge, t("在席/离席均生效 · 随来向显示在对应边角")))
 
         self.sw_alert_sound = ToggleSwitch()
-        lag.addWidget(row_widget("提醒提示音", self.sw_alert_sound))
+        lag.addWidget(row_widget(t("提醒提示音"), self.sw_alert_sound))
 
         self.sw_wm = ToggleSwitch()
-        lag.addWidget(row_widget("屏幕标识水印", self.sw_wm, "鼠标穿透半透明斜向水印"))
+        lag.addWidget(row_widget(t("屏幕标识水印"), self.sw_wm, t("鼠标穿透半透明斜向水印")))
 
         self.box_wm_opts, lwm = make_sub_panel()
         self.cb_wm_mode = ModernComboBox()
-        self.cb_wm_mode.addItem("检测到他人注视时显示", "on_stranger")
-        self.cb_wm_mode.addItem("常驻显示", "always")
-        lwm.addWidget(row_widget("显示方式", self.cb_wm_mode))
+        self.cb_wm_mode.addItem(t("检测到他人注视时显示"), "on_stranger")
+        self.cb_wm_mode.addItem(t("常驻显示"), "always")
+        lwm.addWidget(row_widget(t("显示方式"), self.cb_wm_mode))
 
         self.ed_wm_text = QtWidgets.QLineEdit()
         self.ed_wm_text.setMinimumWidth(240)
-        lwm.addWidget(row_widget("水印文字（支持 {time}）", self.ed_wm_text))
+        lwm.addWidget(row_widget(t("水印文字（支持 {time}）"), self.ed_wm_text))
 
         self.sp_wm_op = StepperControl(is_float=False)
         self.sp_wm_op.setRange(5, 50)
         self.sp_wm_op.setSingleStep(5)
         self.sp_wm_op.setSuffix(" %")
-        lwm.addWidget(row_widget("不透明度", self.sp_wm_op))
+        lwm.addWidget(row_widget(t("不透明度"), self.sp_wm_op))
         lag.addWidget(self.box_wm_opts)
         v.addWidget(card_ag)
 
         # 3. Smart Display
         self.sw_smart = ToggleSwitch()
         card_sd, lsd = create_card(
-            "Smart Display（多屏智显）",
-            f"根据头部偏航角，在当前 {len(self.monitors)} 块显示器间自动模糊或调暗未注视屏幕。",
+            t("Smart Display（多屏智显）"),
+            t("根据头部偏航角，在当前 {cnt} 块显示器间自动模糊或调暗未注视屏幕。", cnt=len(self.monitors)),
             self.sw_smart,
             collapsible=True,
         )
         self.card_sd = card_sd
 
         self.cb_smart_eff = ModernComboBox()
-        self.cb_smart_eff.addItem("模糊未注视屏幕", "blur")
-        self.cb_smart_eff.addItem("调暗未注视屏幕", "dim")
-        lsd.addWidget(row_widget("遮挡效果", self.cb_smart_eff))
+        self.cb_smart_eff.addItem(t("模糊未注视屏幕"), "blur")
+        self.cb_smart_eff.addItem(t("调暗未注视屏幕"), "dim")
+        lsd.addWidget(row_widget(t("遮挡效果"), self.cb_smart_eff))
 
         self.sp_smart_delay = StepperControl(is_float=False)
         self.sp_smart_delay.setRange(0, 60)
         self.sp_smart_delay.setSingleStep(1)
-        self.sp_smart_delay.setSuffix(" 秒")
-        lsd.addWidget(row_widget("启动延迟", self.sp_smart_delay))
+        self.sp_smart_delay.setSuffix(t(" 秒"))
+        lsd.addWidget(row_widget(t("启动延迟"), self.sp_smart_delay))
 
         self.sp_smart_dim = StepperControl(is_float=False)
         self.sp_smart_dim.setRange(20, 90)
         self.sp_smart_dim.setSingleStep(5)
         self.sp_smart_dim.setSuffix(" %")
-        self.row_smart_dim = row_widget("调暗暗度", self.sp_smart_dim)
+        self.row_smart_dim = row_widget(t("调暗暗度"), self.sp_smart_dim)
         lsd.addWidget(self.row_smart_dim)
 
         self.sw_smart_away = ToggleSwitch()
-        lsd.addWidget(row_widget("转头离开全部屏幕时自动遮蔽", self.sw_smart_away))
+        lsd.addWidget(row_widget(t("转头离开全部屏幕时自动遮蔽"), self.sw_smart_away))
 
-        self.lbl_smart_mon = QtWidgets.QLabel("当前注视屏幕：待检测")
+        self.lbl_smart_mon = QtWidgets.QLabel(t("当前注视屏幕：待检测"))
         self.lbl_smart_mon.setObjectName("AccentNote")
         lsd.addWidget(self.lbl_smart_mon)
         v.addWidget(card_sd)
@@ -725,11 +788,11 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 8, 16)
         v.setSpacing(14)
 
-        t = QtWidgets.QLabel("记录与通知")
-        t.setObjectName("PageTitle")
-        s = QtWidgets.QLabel("与「安全感知」联动：离席后检测到他人持续注视时，后台静默记录并推送通知。")
+        title_lbl = QtWidgets.QLabel(t("记录与通知"))
+        title_lbl.setObjectName("PageTitle")
+        s = QtWidgets.QLabel(t("与「安全感知」联动：离席后检测到他人持续注视时，后台静默记录并推送通知。"))
         s.setObjectName("PageSub")
-        v.addWidget(t)
+        v.addWidget(title_lbl)
         v.addWidget(s)
 
         # Live unified pipeline summary banner
@@ -750,46 +813,46 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.sw_cap = ToggleSwitch()
         card_tr, lt = create_card(
-            "触发与记录",
-            "后台异步执行，不影响正常使用；冷却期内不重复触发。",
+            t("触发与记录"),
+            t("后台异步执行，不影响正常使用；冷却期内不重复触发。"),
             self.sw_cap,
             collapsible=True,
         )
         self.card_tr = card_tr
 
         self.sw_cap_away_only = ToggleSwitch()
-        lt.addWidget(row_widget("仅在本人离席后触发", self.sw_cap_away_only, "共用「安全感知」的离席确认时长"))
+        lt.addWidget(row_widget(t("仅在本人离席后触发"), self.sw_cap_away_only, t("共用「安全感知」的离席确认时长")))
 
         self.sp_cap_sec = StepperControl(is_float=True)
         self.sp_cap_sec.setRange(0.5, 30.0)
         self.sp_cap_sec.setSingleStep(0.5)
-        self.sp_cap_sec.setSuffix(" 秒")
-        lt.addWidget(row_widget("注视记录触发时长", self.sp_cap_sec, "可与模糊时长一致，或设更长以二次确认"))
+        self.sp_cap_sec.setSuffix(t(" 秒"))
+        lt.addWidget(row_widget(t("注视记录触发时长"), self.sp_cap_sec, t("可与模糊时长一致，或设更长以二次确认")))
 
         self.sp_cap_cd = StepperControl(is_float=False)
         self.sp_cap_cd.setRange(5, 3600)
         self.sp_cap_cd.setSingleStep(10)
-        self.sp_cap_cd.setSuffix(" 秒")
-        lt.addWidget(row_widget("触发后冷却时间", self.sp_cap_cd))
+        self.sp_cap_cd.setSuffix(t(" 秒"))
+        lt.addWidget(row_widget(t("触发后冷却时间"), self.sp_cap_cd))
 
         self.sw_cap_ir = ToggleSwitch()
-        lt.addWidget(row_widget("保存当前监测镜头快照", self.sw_cap_ir, "零外设即可本地留存（红外或普通彩色画面）"))
+        lt.addWidget(row_widget(t("保存当前监测镜头快照"), self.sw_cap_ir, t("零外设即可本地留存（红外或普通彩色画面）")))
 
         self.cb_snap_style = ModernComboBox()
-        self.cb_snap_style.addItem("仅带框标注图", "marked")
-        self.cb_snap_style.addItem("仅无框原图", "raw")
-        self.cb_snap_style.addItem("同时保存原图与标注图", "both")
-        self.row_snap_style = row_widget("快照保存样式", self.cb_snap_style)
+        self.cb_snap_style.addItem(t("仅带框标注图"), "marked")
+        self.cb_snap_style.addItem(t("仅无框原图"), "raw")
+        self.cb_snap_style.addItem(t("同时保存原图与标注图"), "both")
+        self.row_snap_style = row_widget(t("快照保存样式"), self.cb_snap_style)
         lt.addWidget(self.row_snap_style)
 
         self.sw_cap_toast = ToggleSwitch()
-        lt.addWidget(row_widget("系统托盘通知提醒", self.sw_cap_toast))
+        lt.addWidget(row_widget(t("系统托盘通知提醒"), self.sw_cap_toast))
 
         self.sw_cap_sound = ToggleSwitch()
-        lt.addWidget(row_widget("触发时播放提示音", self.sw_cap_sound))
+        lt.addWidget(row_widget(t("触发时播放提示音"), self.sw_cap_sound))
 
         h_sim = QtWidgets.QHBoxLayout()
-        btn_sim_cap = QtWidgets.QPushButton("模拟完整记录与通知流程")
+        btn_sim_cap = QtWidgets.QPushButton(t("模拟完整记录与通知流程"))
         btn_sim_cap.setObjectName("PrimaryBtn")
         btn_sim_cap.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_sim_cap.clicked.connect(self._simulate_full_capture)
@@ -803,8 +866,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.sw_cap_rgb = ToggleSwitch()
         card_local_rgb, lrgb = create_card(
-            "本机高清彩色镜头抓拍（无需外设）",
-            "使用红外监测时，触发瞬间自动唤起本机彩色 / USB 摄像头拍高清彩照并立即关闭。",
+            t("本机高清彩色镜头抓拍（无需外设）"),
+            t("使用红外监测时，触发瞬间自动唤起本机彩色 / USB 摄像头拍高清彩照并立即关闭。"),
             self.sw_cap_rgb,
             collapsible=True,
         )
@@ -817,28 +880,28 @@ class MainWindow(QtWidgets.QMainWindow):
         h_rgb_dev.setSpacing(8)
         self.cb_rgb_dev = ModernComboBox()
         self.cb_rgb_dev.setMinimumWidth(250)
-        btn_rgb_refresh = QtWidgets.QPushButton("刷新")
+        btn_rgb_refresh = QtWidgets.QPushButton(t("刷新"))
         btn_rgb_refresh.setObjectName("SecondaryBtn")
         btn_rgb_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_rgb_refresh.clicked.connect(self._refresh_camera_sources)
         h_rgb_dev.addWidget(self.cb_rgb_dev)
         h_rgb_dev.addWidget(btn_rgb_refresh)
-        lrgb.addWidget(row_widget("抓拍彩色镜头", rgb_dev_wrap, "默认自动选择 WinRT 彩色摄像头，也可指定虚拟镜头"))
+        lrgb.addWidget(row_widget(t("抓拍彩色镜头"), rgb_dev_wrap, t("默认自动选择 WinRT 彩色摄像头，也可指定虚拟镜头")))
 
         self.sp_rgb_warm = StepperControl(is_float=False)
         self.sp_rgb_warm.setRange(200, 4000)
         self.sp_rgb_warm.setSingleStep(100)
         self.sp_rgb_warm.setSuffix(" ms")
-        lrgb.addWidget(row_widget("曝光与白平衡预热", self.sp_rgb_warm, "等待镜头自动曝光稳定后再成像"))
+        lrgb.addWidget(row_widget(t("曝光与白平衡预热"), self.sp_rgb_warm, t("等待镜头自动曝光稳定后再成像")))
 
         self.cb_rgb_burst = ModernComboBox()
-        self.cb_rgb_burst.addItem("单张拍摄（1 张）", 1)
-        self.cb_rgb_burst.addItem("防抖连拍（2 张）", 2)
-        self.cb_rgb_burst.addItem("防抖连拍（3 张）", 3)
-        lrgb.addWidget(row_widget("单次触发拍摄张数", self.cb_rgb_burst))
+        self.cb_rgb_burst.addItem(t("单张拍摄（1 张）"), 1)
+        self.cb_rgb_burst.addItem(t("防抖连拍（2 张）"), 2)
+        self.cb_rgb_burst.addItem(t("防抖连拍（3 张）"), 3)
+        lrgb.addWidget(row_widget(t("单次触发拍摄张数"), self.cb_rgb_burst))
 
         h_rgb_btn = QtWidgets.QHBoxLayout()
-        btn_test_rgb = QtWidgets.QPushButton("立即测试本机彩照抓拍")
+        btn_test_rgb = QtWidgets.QPushButton(t("立即测试本机彩照抓拍"))
         btn_test_rgb.setObjectName("SecondaryBtn")
         btn_test_rgb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_rgb.clicked.connect(self._test_local_rgb_capture)
@@ -852,8 +915,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.sw_fs_wh = ToggleSwitch()
         card_fs, lfs = create_card(
-            "飞书推送",
-            "填 Webhook URL 即可发送文字卡片；补充 App ID 与 App Secret 即可免 chat_id 直接带图推送。",
+            t("飞书推送"),
+            t("填 Webhook URL 即可发送文字卡片；补充 App ID 与 App Secret 即可免 chat_id 直接带图推送。"),
             self.sw_fs_wh,
             collapsible=True,
         )
@@ -866,28 +929,28 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.ed_fs_wh_sec = QtWidgets.QLineEdit()
         self.ed_fs_wh_sec.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.ed_fs_wh_sec.setPlaceholderText("未开启签名校验可留空")
+        self.ed_fs_wh_sec.setPlaceholderText(t("未开启签名校验可留空"))
         self.ed_fs_wh_sec.setMinimumWidth(280)
-        lfs.addWidget(row_widget("签名密钥 Secret（可选）", self.ed_fs_wh_sec))
+        lfs.addWidget(row_widget(t("签名密钥 Secret（可选）"), self.ed_fs_wh_sec))
 
-        lfs.addWidget(make_section_header("带图推送凭证（可选 · 免 chat_id）"))
+        lfs.addWidget(make_section_header(t("带图推送凭证（可选 · 免 chat_id）")))
 
         self.ed_fa_id = QtWidgets.QLineEdit()
-        self.ed_fa_id.setPlaceholderText("留空则仅发文字卡片")
+        self.ed_fa_id.setPlaceholderText(t("留空则仅发文字卡片"))
         self.ed_fa_id.setMinimumWidth(280)
         lfs.addWidget(row_widget("App ID", self.ed_fa_id))
 
         self.ed_fa_sec = QtWidgets.QLineEdit()
         self.ed_fa_sec.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.ed_fa_sec.setPlaceholderText("与 App ID 配套，用于上传快照获取 image_key")
+        self.ed_fa_sec.setPlaceholderText(t("与 App ID 配套，用于上传快照获取 image_key"))
         self.ed_fa_sec.setMinimumWidth(280)
         lfs.addWidget(row_widget("App Secret", self.ed_fa_sec))
 
         self.sw_fa_ir = ToggleSwitch()
-        lfs.addWidget(row_widget("附带当前监测镜头快照", self.sw_fa_ir, "无本机高清彩照或外置照片时作为主图推送"))
+        lfs.addWidget(row_widget(t("附带当前监测镜头快照"), self.sw_fa_ir, t("无本机高清彩照或外置照片时作为主图推送")))
 
         h_fs_btn = QtWidgets.QHBoxLayout()
-        btn_test_fs = QtWidgets.QPushButton("测试飞书推送")
+        btn_test_fs = QtWidgets.QPushButton(t("测试飞书推送"))
         btn_test_fs.setObjectName("SecondaryBtn")
         btn_test_fs.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_fs.clicked.connect(self._test_feishu_push)
@@ -901,8 +964,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.sw_custom_wh = ToggleSwitch()
         card_wh, lwh = create_card(
-            "通用 Webhook 推送（可扩展）",
-            "向任意 HTTP 接口 POST 标准 JSON 事件，便于接入 Home Assistant、n8n、Bark、企微/钉钉中转等。",
+            t("通用 Webhook 推送（可扩展）"),
+            t("向任意 HTTP 接口 POST 标准 JSON 事件，便于接入 Home Assistant、n8n、Bark、企微/钉钉中转等。"),
             self.sw_custom_wh,
             collapsible=True,
         )
@@ -911,16 +974,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ed_wh_url = QtWidgets.QLineEdit()
         self.ed_wh_url.setPlaceholderText("https://your-endpoint.example.com/webhook")
         self.ed_wh_url.setMinimumWidth(280)
-        lwh.addWidget(row_widget("目标 URL", self.ed_wh_url))
+        lwh.addWidget(row_widget(t("目标 URL"), self.ed_wh_url))
 
         self.ed_wh_token = QtWidgets.QLineEdit()
         self.ed_wh_token.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.ed_wh_token.setPlaceholderText("可选：Bearer Token 或完整 Authorization 头")
+        self.ed_wh_token.setPlaceholderText(t("可选：Bearer Token 或完整 Authorization 头"))
         self.ed_wh_token.setMinimumWidth(280)
-        lwh.addWidget(row_widget("鉴权 Token（可选）", self.ed_wh_token))
+        lwh.addWidget(row_widget(t("鉴权 Token（可选）"), self.ed_wh_token))
 
         h_wh_btn = QtWidgets.QHBoxLayout()
-        btn_test_wh = QtWidgets.QPushButton("测试通用 Webhook")
+        btn_test_wh = QtWidgets.QPushButton(t("测试通用 Webhook"))
         btn_test_wh.setObjectName("SecondaryBtn")
         btn_test_wh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_wh.clicked.connect(self._test_generic_webhook)
@@ -932,41 +995,41 @@ class MainWindow(QtWidgets.QMainWindow):
         lwh.addLayout(h_wh_btn)
         v.addWidget(card_wh)
 
-        v.addWidget(make_section_header("进阶外设扩展（可选，无需外置设备可忽略）"))
+        v.addWidget(make_section_header(t("进阶外设扩展（可选，无需外置设备可忽略）")))
 
         self.sw_cap_adb = ToggleSwitch()
         card_adb, ladb = create_card(
-            "外置设备 ADB 远程静默拍照（可选扩展）",
-            "息屏静默调用外置 Android 设备拍照并回传本地；无需外设时保持关闭即可。",
+            t("外置设备 ADB 远程静默拍照（可选扩展）"),
+            t("息屏静默调用外置 Android 设备拍照并回传本地；无需外设时保持关闭即可。"),
             self.sw_cap_adb,
             collapsible=True,
         )
         self.card_adb = card_adb
 
         self.cb_adb_cam = ModernComboBox()
-        self.cb_adb_cam.addItem("前置摄像头", "front")
-        self.cb_adb_cam.addItem("后置摄像头", "back")
-        self.cb_adb_cam.addItem("前后双摄各拍一张", "both")
-        ladb.addWidget(row_widget("调用镜头", self.cb_adb_cam))
+        self.cb_adb_cam.addItem(t("前置摄像头"), "front")
+        self.cb_adb_cam.addItem(t("后置摄像头"), "back")
+        self.cb_adb_cam.addItem(t("前后双摄各拍一张"), "both")
+        ladb.addWidget(row_widget(t("调用镜头"), self.cb_adb_cam))
 
         self.ed_adb_ip = QtWidgets.QLineEdit()
         self.ed_adb_ip.setFixedWidth(182)
-        self.ed_adb_ip.setPlaceholderText("例如 192.168.1.100")
-        ladb.addWidget(row_widget("外置设备 IP 地址", self.ed_adb_ip))
+        self.ed_adb_ip.setPlaceholderText(t("例如 192.168.1.100"))
+        ladb.addWidget(row_widget(t("外置设备 IP 地址"), self.ed_adb_ip))
 
         self.sp_adb_warm = StepperControl(is_float=False)
         self.sp_adb_warm.setRange(300, 4000)
         self.sp_adb_warm.setSingleStep(100)
         self.sp_adb_warm.setSuffix(" ms")
-        ladb.addWidget(row_widget("对焦测光预热时间", self.sp_adb_warm))
+        ladb.addWidget(row_widget(t("对焦测光预热时间"), self.sp_adb_warm))
 
         self.ed_adb_script = QtWidgets.QLineEdit()
         self.ed_adb_script.setMinimumWidth(260)
-        self.ed_adb_script.setPlaceholderText("可选：外部拍照脚本路径（模板见 scripts/adb_photo_example.ps1）")
-        ladb.addWidget(row_widget("外部拍照脚本路径", self.ed_adb_script))
+        self.ed_adb_script.setPlaceholderText(t("可选：外部拍照脚本路径（模板见 scripts/adb_photo_example.ps1）"))
+        ladb.addWidget(row_widget(t("外部拍照脚本路径"), self.ed_adb_script))
 
         h_adb_btn = QtWidgets.QHBoxLayout()
-        btn_test_adb = QtWidgets.QPushButton("立即测试外置拍照")
+        btn_test_adb = QtWidgets.QPushButton(t("立即测试外置拍照"))
         btn_test_adb.setObjectName("SecondaryBtn")
         btn_test_adb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_adb.clicked.connect(self._test_adb_capture)
@@ -980,8 +1043,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.sw_pad_bat = ToggleSwitch()
         card_pad_bat, lbat = create_card(
-            "外置 Android 设备电量监控（可选扩展）",
-            "后台通过无线 ADB 静默巡检外置设备电量（不亮屏），低电量或离线时按选定渠道告警。",
+            t("外置 Android 设备电量监控（可选扩展）"),
+            t("后台通过无线 ADB 静默巡检外置设备电量（不亮屏），低电量或离线时按选定渠道告警。"),
             self.sw_pad_bat,
             collapsible=True,
         )
@@ -991,9 +1054,9 @@ class MainWindow(QtWidgets.QMainWindow):
         h_bat_stat = QtWidgets.QHBoxLayout()
         h_bat_stat.setContentsMargins(0, 0, 0, 0)
         h_bat_stat.setSpacing(10)
-        self.lbl_pad_bat_detail = QtWidgets.QLabel("等待首次检测...")
+        self.lbl_pad_bat_detail = QtWidgets.QLabel(t("等待首次检测..."))
         self.lbl_pad_bat_detail.setWordWrap(True)
-        btn_bat_refresh = QtWidgets.QPushButton("立即检测")
+        btn_bat_refresh = QtWidgets.QPushButton(t("立即检测"))
         btn_bat_refresh.setObjectName("SecondaryBtn")
         btn_bat_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_bat_refresh.clicked.connect(self._refresh_pad_battery_now)
@@ -1005,47 +1068,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_bat_poll = StepperControl(is_float=False)
         self.sp_bat_poll.setRange(1, 120)
         self.sp_bat_poll.setSingleStep(1)
-        self.sp_bat_poll.setSuffix(" 分钟")
-        lbat.addWidget(row_widget("电量巡检周期", self.sp_bat_poll, "复用上方外置设备 IP，息屏静默读取"))
+        self.sp_bat_poll.setSuffix(t(" 分钟"))
+        lbat.addWidget(row_widget(t("电量巡检周期"), self.sp_bat_poll, t("复用上方外置设备 IP，息屏静默读取")))
 
         self.sw_bat_low = ToggleSwitch()
-        lbat.addWidget(row_widget("开启低电量告警", self.sw_bat_low))
+        lbat.addWidget(row_widget(t("开启低电量告警"), self.sw_bat_low))
 
         self.box_bat_low_opts, lbat_low = make_sub_panel()
         self.sp_bat_thresh = StepperControl(is_float=False)
         self.sp_bat_thresh.setRange(5, 80)
         self.sp_bat_thresh.setSingleStep(5)
         self.sp_bat_thresh.setSuffix(" %")
-        lbat_low.addWidget(row_widget("低电量告警阈值", self.sp_bat_thresh, "电量低于或等于此值时触发"))
+        lbat_low.addWidget(row_widget(t("低电量告警阈值"), self.sp_bat_thresh, t("电量低于或等于此值时触发")))
 
         self.sp_bat_repeat = StepperControl(is_float=False)
         self.sp_bat_repeat.setRange(5, 1440)
         self.sp_bat_repeat.setSingleStep(10)
-        self.sp_bat_repeat.setSuffix(" 分钟")
-        lbat_low.addWidget(row_widget("重复提醒间隔", self.sp_bat_repeat, "持续低电量时每隔此时间再次提醒"))
+        self.sp_bat_repeat.setSuffix(t(" 分钟"))
+        lbat_low.addWidget(row_widget(t("重复提醒间隔"), self.sp_bat_repeat, t("持续低电量时每隔此时间再次提醒")))
 
         self.sw_bat_chg_mute = ToggleSwitch()
-        lbat_low.addWidget(row_widget("充电时免打扰", self.sw_bat_chg_mute, "接入充电器后暂停告警并重置提醒周期"))
+        lbat_low.addWidget(row_widget(t("充电时免打扰"), self.sw_bat_chg_mute, t("接入充电器后暂停告警并重置提醒周期")))
         lbat.addWidget(self.box_bat_low_opts)
 
         self.sw_bat_offline = ToggleSwitch()
-        lbat.addWidget(row_widget("设备离线告警", self.sw_bat_offline, "连续 2 次巡检无法连接 ADB 时提醒"))
+        lbat.addWidget(row_widget(t("设备离线告警"), self.sw_bat_offline, t("连续 2 次巡检无法连接 ADB 时提醒")))
 
-        lbat.addWidget(make_section_header("告警通知方式"))
+        lbat.addWidget(make_section_header(t("告警通知方式")))
         self.sw_bat_feishu = ToggleSwitch()
-        lbat.addWidget(row_widget("飞书推送告警", self.sw_bat_feishu, "复用上方「飞书推送」Webhook / 应用凭证"))
+        lbat.addWidget(row_widget(t("飞书推送告警"), self.sw_bat_feishu, t("复用上方「飞书推送」Webhook / 应用凭证")))
 
         self.sw_bat_webhook = ToggleSwitch()
-        lbat.addWidget(row_widget("通用 Webhook 告警", self.sw_bat_webhook, "复用上方「通用 Webhook」推送 JSON 事件"))
+        lbat.addWidget(row_widget(t("通用 Webhook 告警"), self.sw_bat_webhook, t("复用上方「通用 Webhook」推送 JSON 事件")))
 
         self.sw_bat_toast = ToggleSwitch()
-        lbat.addWidget(row_widget("系统托盘通知", self.sw_bat_toast))
+        lbat.addWidget(row_widget(t("系统托盘通知"), self.sw_bat_toast))
 
         self.sw_bat_sound = ToggleSwitch()
-        lbat.addWidget(row_widget("告警提示音", self.sw_bat_sound))
+        lbat.addWidget(row_widget(t("告警提示音"), self.sw_bat_sound))
 
         h_bat_btn = QtWidgets.QHBoxLayout()
-        btn_test_bat = QtWidgets.QPushButton("测试低电量告警")
+        btn_test_bat = QtWidgets.QPushButton(t("测试低电量告警"))
         btn_test_bat.setObjectName("SecondaryBtn")
         btn_test_bat.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_test_bat.clicked.connect(self._test_pad_battery_alert)
@@ -1067,15 +1130,15 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 8, 16)
         v.setSpacing(14)
 
-        t = QtWidgets.QLabel("预览与校准")
-        t.setObjectName("PageTitle")
-        s = QtWidgets.QLabel("查看实时摄像头画面、切换红外或普通摄像头、录入本人面部特征，并校准多屏头部偏航角度。")
+        title_lbl = QtWidgets.QLabel(t("预览与校准"))
+        title_lbl.setObjectName("PageTitle")
+        s = QtWidgets.QLabel(t("查看实时摄像头画面、切换红外或普通摄像头、录入本人面部特征，并校准多屏头部偏航角度。"))
         s.setObjectName("PageSub")
-        v.addWidget(t)
+        v.addWidget(title_lbl)
         v.addWidget(s)
 
-        card_pv, lpv = create_card("实时监测视图", "绿框=主用户 · 红框=注视画面 · 橙框=短时经过")
-        self.lbl_preview = QtWidgets.QLabel("等待摄像头画面...")
+        card_pv, lpv = create_card(t("实时监测视图"), t("绿框=主用户 · 红框=注视画面 · 橙框=短时经过"))
+        self.lbl_preview = QtWidgets.QLabel(t("等待摄像头画面..."))
         self.lbl_preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview.setMinimumWidth(460)
         self.lbl_preview.setFixedHeight(340)
@@ -1086,13 +1149,13 @@ class MainWindow(QtWidgets.QMainWindow):
         lpv.addWidget(self.lbl_preview)
 
         h_pv_ctrl = QtWidgets.QHBoxLayout()
-        lbl_m = QtWidgets.QLabel("镜像预览")
+        lbl_m = QtWidgets.QLabel(t("镜像预览"))
         lbl_m.setObjectName("FieldLabel")
         self.sw_mirror = ToggleSwitch()
         h_pv_ctrl.addWidget(lbl_m)
         h_pv_ctrl.addWidget(self.sw_mirror)
         h_pv_ctrl.addSpacing(16)
-        self.lbl_fps_info = QtWidgets.QLabel("FPS: -- | 推理: -- ms")
+        self.lbl_fps_info = QtWidgets.QLabel(t("FPS: -- | 推理: -- ms"))
         self.lbl_fps_info.setObjectName("CardSub")
         h_pv_ctrl.addWidget(self.lbl_fps_info)
         h_pv_ctrl.addStretch(1)
@@ -1105,13 +1168,13 @@ class MainWindow(QtWidgets.QMainWindow):
         h_cam_src.setSpacing(8)
         self.cb_cam_source = ModernComboBox()
         self.cb_cam_source.setMinimumWidth(260)
-        btn_cam_refresh = QtWidgets.QPushButton("刷新")
+        btn_cam_refresh = QtWidgets.QPushButton(t("刷新"))
         btn_cam_refresh.setObjectName("SecondaryBtn")
         btn_cam_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_cam_refresh.clicked.connect(self._refresh_camera_sources)
         h_cam_src.addWidget(self.cb_cam_source)
         h_cam_src.addWidget(btn_cam_refresh)
-        lpv.addWidget(row_widget("摄像头来源", cam_src_wrap, "支持 Windows Hello 红外、普通 RGB / USB 与虚拟摄像头"))
+        lpv.addWidget(row_widget(t("摄像头来源"), cam_src_wrap, t("支持 Windows Hello 红外、普通 RGB / USB 与虚拟摄像头")))
         self._populate_camera_sources()
 
         torch_wrap = QtWidgets.QWidget()
@@ -1131,24 +1194,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_ir_torch_val.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         h_torch.addWidget(self.sl_ir_torch)
         h_torch.addWidget(self.lbl_ir_torch_val)
-        self.row_ir_torch = row_widget("红外补光灯强度", torch_wrap, "实时调节红外 LED 亮度，0% 关闭")
+        self.row_ir_torch = row_widget(t("红外补光灯强度"), torch_wrap, t("实时调节红外 LED 亮度，0% 关闭"))
         lpv.addWidget(self.row_ir_torch)
         v.addWidget(card_pv)
 
         card_own, lown = create_card(
-            "本人面部特征库",
-            "录入您的正脸或微侧脸（建议采集 3～5 次不同坐姿），开启后可区分本人与非本人。",
+            t("本人面部特征库"),
+            t("录入您的正脸或微侧脸（建议采集 3～5 次不同坐姿），开启后可区分本人与非本人。"),
         )
         self.lbl_owner_status = QtWidgets.QLabel("")
         self.lbl_owner_status.setObjectName("AccentNote")
         lown.addWidget(self.lbl_owner_status)
 
         h_own = QtWidgets.QHBoxLayout()
-        btn_enroll = QtWidgets.QPushButton("采集当前人脸加入特征库")
+        btn_enroll = QtWidgets.QPushButton(t("采集当前人脸加入特征库"))
         btn_enroll.setObjectName("PrimaryBtn")
         btn_enroll.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_enroll.clicked.connect(self._enroll_owner)
-        btn_clear_own = QtWidgets.QPushButton("清空特征库")
+        btn_clear_own = QtWidgets.QPushButton(t("清空特征库"))
         btn_clear_own.setObjectName("SecondaryBtn")
         btn_clear_own.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_clear_own.clicked.connect(self._clear_owner)
@@ -1159,13 +1222,13 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addWidget(card_own)
 
         card_cal, lcal = create_card(
-            "多屏头部偏航校准",
-            "正视主屏点一次「设为正中 0°」，再分别转头看左右屏观察指针微调阈值。",
+            t("多屏头部偏航校准"),
+            t("正视主屏点一次「设为正中 0°」，再分别转头看左右屏观察指针微调阈值。"),
         )
         self.yaw_gauge = YawGaugeWidget()
         lcal.addWidget(self.yaw_gauge)
 
-        btn_zero = QtWidgets.QPushButton("将当前坐姿设为正中 0°")
+        btn_zero = QtWidgets.QPushButton(t("将当前坐姿设为正中 0°"))
         btn_zero.setObjectName("PrimaryBtn")
         btn_zero.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_zero.clicked.connect(self._calibrate_center_yaw)
@@ -1175,100 +1238,106 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_yaw_left.setRange(5.0, 45.0)
         self.sp_yaw_left.setSingleStep(1.0)
         self.sp_yaw_left.setSuffix(" °")
-        lcal.addWidget(row_widget("转向左屏阈值", self.sp_yaw_left))
+        lcal.addWidget(row_widget(t("转向左屏阈值"), self.sp_yaw_left))
 
         self.sp_yaw_right = StepperControl(is_float=True)
         self.sp_yaw_right.setRange(5.0, 45.0)
         self.sp_yaw_right.setSingleStep(1.0)
         self.sp_yaw_right.setSuffix(" °")
-        lcal.addWidget(row_widget("转向右屏阈值", self.sp_yaw_right))
+        lcal.addWidget(row_widget(t("转向右屏阈值"), self.sp_yaw_right))
 
         self.sp_yaw_buf = StepperControl(is_float=True)
         self.sp_yaw_buf.setRange(0.0, 15.0)
         self.sp_yaw_buf.setSingleStep(0.5)
         self.sp_yaw_buf.setSuffix(" °")
-        lcal.addWidget(row_widget("边缘缓冲区", self.sp_yaw_buf, "相邻两屏交界 ±此角度内保持双屏清晰，设为 0 关闭"))
+        lcal.addWidget(row_widget(t("边缘缓冲区"), self.sp_yaw_buf, t("相邻两屏交界 ±此角度内保持双屏清晰，设为 0 关闭")))
 
         self.sp_yaw_away = StepperControl(is_float=True)
         self.sp_yaw_away.setRange(25.0, 75.0)
         self.sp_yaw_away.setSingleStep(2.0)
         self.sp_yaw_away.setSuffix(" °")
-        lcal.addWidget(row_widget("判定离开屏幕偏航阈值", self.sp_yaw_away))
+        lcal.addWidget(row_widget(t("判定离开屏幕偏航阈值"), self.sp_yaw_away))
         v.addWidget(card_cal)
 
         card_perf, lperf = create_card(
-            "性能与功耗",
-            "按需调节检测分辨率、采样频率与 3D 姿态模型策略，显著降低长期后台 CPU 占用。",
+            t("性能与功耗"),
+            t("按需调节检测分辨率、采样频率与 3D 姿态模型策略，显著降低长期后台 CPU 占用。"),
         )
-        self.lbl_perf_status = QtWidgets.QLabel("当前算力：初始化中...")
+        self.lbl_perf_status = QtWidgets.QLabel(t("当前算力：初始化中..."))
         self.lbl_perf_status.setObjectName("AccentNote")
         lperf.addWidget(self.lbl_perf_status)
 
         self.cb_cam_fps = ModernComboBox()
-        self.cb_cam_fps.addItem("12 FPS（流畅）", 12)
-        self.cb_cam_fps.addItem("8 FPS（均衡）", 8)
-        self.cb_cam_fps.addItem("5 FPS（省电）", 5)
-        lperf.addWidget(row_widget("基础采样帧率", self.cb_cam_fps, "越高响应越跟手，越低长期占用越少"))
+        self.cb_cam_fps.addItem(t("12 FPS（流畅）"), 12)
+        self.cb_cam_fps.addItem(t("8 FPS（均衡）"), 8)
+        self.cb_cam_fps.addItem(t("5 FPS（省电）"), 5)
+        lperf.addWidget(row_widget(t("基础采样帧率"), self.cb_cam_fps, t("越高响应越跟手，越低长期占用越少")))
 
         self.sw_adaptive_fps = ToggleSwitch()
         lperf.addWidget(
             row_widget(
-                "后台智能自适应降频",
+                t("后台智能自适应降频"),
                 self.sw_adaptive_fps,
-                "托盘静默且画面稳定时自动降至 4 FPS，异常或打开预览即刻恢复满帧",
+                t("托盘静默且画面稳定时自动降至 4 FPS，异常或打开预览即刻恢复满帧"),
             )
         )
 
         self.sw_low_res_det = ToggleSwitch()
         lperf.addWidget(
             row_widget(
-                "轻量人脸检测（320×240）",
+                t("轻量人脸检测（320×240）"),
                 self.sw_low_res_det,
-                "仅降采样找框（省 ~65% 检测算力），3D 姿态与身份识别仍用原生 640×480",
+                t("仅降采样找框（省 ~65% 检测算力），3D 姿态与身份识别仍用原生 640×480"),
             )
         )
 
         self.cb_pose_mode = ModernComboBox()
-        self.cb_pose_mode.addItem("自动按需（推荐 · 仅多屏智显/预览页启用）", "auto")
-        self.cb_pose_mode.addItem("全精度融合（3D-PnP + 6DRepNet）", "fused")
-        self.cb_pose_mode.addItem("轻量 3D 刚体（仅 3D-PnP）", "pnp3d")
-        self.cb_pose_mode.addItem("极省电（仅 5 点几何）", "fast5pt")
-        lperf.addWidget(row_widget("高精度 3D 头部姿态策略", self.cb_pose_mode))
+        self.cb_pose_mode.addItem(t("自动按需（推荐 · 仅多屏智显/预览页启用）"), "auto")
+        self.cb_pose_mode.addItem(t("全精度融合（3D-PnP + 6DRepNet）"), "fused")
+        self.cb_pose_mode.addItem(t("轻量 3D 刚体（仅 3D-PnP）"), "pnp3d")
+        self.cb_pose_mode.addItem(t("极省电（仅 5 点几何）"), "fast5pt")
+        lperf.addWidget(row_widget(t("高精度 3D 头部姿态策略"), self.cb_pose_mode))
 
         self.sw_sface_low = ToggleSwitch()
         lperf.addWidget(
             row_widget(
-                "本人识别低频复核",
+                t("本人识别低频复核"),
                 self.sw_sface_low,
-                "已确认本人且单人静止时每 1.6 秒复核一次，新人或移动首帧立即校验",
+                t("已确认本人且单人静止时每 1.6 秒复核一次，新人或移动首帧立即校验"),
             )
         )
         v.addWidget(card_perf)
 
         card_sys, lsys = create_card(
-            "系统与自启动",
-            f"管理开机自启动、托盘行为与本地诊断日志（当前版本 v{__version__}）。",
+            t("系统与自启动"),
+            t("管理显示语言、开机自启动、托盘行为与本地诊断日志（当前版本 v{ver}）。", ver=__version__),
         )
+        self.cb_language = ModernComboBox()
+        self.cb_language.addItem(t("跟随系统（自动检测）"), "auto")
+        for code, native_name in available_locales():
+            self.cb_language.addItem(native_name, code)
+        lsys.addWidget(row_widget(t("界面语言"), self.cb_language, t("切换后立即生效，无需重启软件")))
+
         self.sw_autostart = ToggleSwitch()
         lsys.addWidget(
             row_widget(
-                "开机自动启动",
+                t("开机自动启动"),
                 self.sw_autostart,
-                "登录 Windows 后自动静默启动并驻留系统托盘（无需管理员权限）",
+                t("登录 Windows 后自动静默启动并驻留系统托盘（无需管理员权限）"),
             )
         )
         self.sw_start_min = ToggleSwitch()
-        lsys.addWidget(row_widget("启动时自动最小化到托盘", self.sw_start_min, "启动后不弹出主窗口，直接后台运行"))
+        lsys.addWidget(row_widget(t("启动时自动最小化到托盘"), self.sw_start_min, t("启动后不弹出主窗口，直接后台运行")))
 
         self.sw_close_tray = ToggleSwitch()
-        lsys.addWidget(row_widget("关闭主窗口时最小化到托盘", self.sw_close_tray, "关闭后保持后台感知，右键托盘可彻底退出"))
+        lsys.addWidget(row_widget(t("关闭主窗口时最小化到托盘"), self.sw_close_tray, t("关闭后保持后台感知，右键托盘可彻底退出")))
 
         h_sys_btns = QtWidgets.QHBoxLayout()
-        btn_open_data = QtWidgets.QPushButton("打开配置与日志目录")
+        btn_open_data = QtWidgets.QPushButton(t("打开配置与日志目录"))
         btn_open_data.setObjectName("SecondaryBtn")
         btn_open_data.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_data.clicked.connect(lambda: open_folder(DATA_DIR))
-        btn_cam_perm = QtWidgets.QPushButton("Windows 相机隐私设置")
+        btn_cam_perm = QtWidgets.QPushButton(t("Windows 相机隐私设置"))
         btn_cam_perm.setObjectName("SecondaryBtn")
         btn_cam_perm.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_cam_perm.clicked.connect(open_camera_privacy_settings)
@@ -1291,27 +1360,27 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
 
-        t = QtWidgets.QLabel("事件日志")
-        t.setObjectName("PageTitle")
-        s = QtWidgets.QLabel(f"快照保存目录：{CAPTURES_DIR}")
+        title_lbl = QtWidgets.QLabel(t("事件日志"))
+        title_lbl.setObjectName("PageTitle")
+        s = QtWidgets.QLabel(t("快照保存目录：{path}", path=str(CAPTURES_DIR)))
         s.setObjectName("PageSub")
-        v.addWidget(t)
+        v.addWidget(title_lbl)
         v.addWidget(s)
 
         hb = QtWidgets.QHBoxLayout()
-        btn_open_dir = QtWidgets.QPushButton("打开快照文件夹")
+        btn_open_dir = QtWidgets.QPushButton(t("打开快照文件夹"))
         btn_open_dir.setObjectName("PrimaryBtn")
         btn_open_dir.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_dir.clicked.connect(self._open_captures_dir)
-        btn_open_data_ev = QtWidgets.QPushButton("打开配置/日志目录")
+        btn_open_data_ev = QtWidgets.QPushButton(t("打开配置/日志目录"))
         btn_open_data_ev.setObjectName("SecondaryBtn")
         btn_open_data_ev.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_data_ev.clicked.connect(lambda: open_folder(DATA_DIR))
-        btn_refresh = QtWidgets.QPushButton("刷新记录")
+        btn_refresh = QtWidgets.QPushButton(t("刷新记录"))
         btn_refresh.setObjectName("SecondaryBtn")
         btn_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_refresh.clicked.connect(self._reload_events)
-        btn_clear_ev = QtWidgets.QPushButton("清空日志")
+        btn_clear_ev = QtWidgets.QPushButton(t("清空日志"))
         btn_clear_ev.setObjectName("SecondaryBtn")
         btn_clear_ev.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_clear_ev.clicked.connect(self._clear_events)
@@ -1331,23 +1400,27 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_tray(self) -> None:
         self.tray = QtWidgets.QSystemTrayIcon(make_tray_icon("teal"), self)
         self.tray.setToolTip(__app_name__)
-        menu = QtWidgets.QMenu()
-        menu.addAction("打开主界面").triggered.connect(self._show_window)
-        self.act_tray_toggle = menu.addAction("暂停安全感知")
-        self.act_tray_toggle.triggered.connect(self._toggle_master)
-
-        sub_snz = menu.addMenu("临时小睡")
-        for mins in (5, 15, 30, 60):
-            sub_snz.addAction(f"{mins} 分钟").triggered.connect(lambda _=False, m=mins: self._snooze_minutes(m))
-        sub_snz.addAction("立即恢复").triggered.connect(lambda: self._snooze_minutes(0))
-
-        menu.addAction("临时恢复显示 (Ctrl+Alt+B)").triggered.connect(self._emergency_unblur)
-        menu.addAction("打开快照目录").triggered.connect(self._open_captures_dir)
-        menu.addSeparator()
-        menu.addAction("彻底退出").triggered.connect(self._quit_app)
-        self.tray.setContextMenu(menu)
+        self._rebuild_tray_menu()
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+
+    def _rebuild_tray_menu(self) -> None:
+        menu = QtWidgets.QMenu()
+        menu.addAction(t("打开主界面")).triggered.connect(self._show_window)
+        self.act_tray_toggle = menu.addAction(t("暂停安全感知"))
+        self.act_tray_toggle.triggered.connect(self._toggle_master)
+
+        sub_snz = menu.addMenu(t("临时小睡"))
+        for mins in (5, 15, 30, 60):
+            sub_snz.addAction(t("{mins} 分钟", mins=mins)).triggered.connect(lambda _=False, m=mins: self._snooze_minutes(m))
+        sub_snz.addAction(t("立即恢复")).triggered.connect(lambda: self._snooze_minutes(0))
+
+        menu.addAction(t("临时恢复显示 (Ctrl+Alt+B)")).triggered.connect(self._emergency_unblur)
+        menu.addAction(t("打开快照目录")).triggered.connect(self._open_captures_dir)
+        menu.addSeparator()
+        menu.addAction(t("彻底退出")).triggered.connect(self._quit_app)
+        self._tray_menu = menu
+        self.tray.setContextMenu(menu)
 
     def _register_hotkeys(self) -> None:
         try:
@@ -1390,9 +1463,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.overlays.hide_all()
         self.privacy_engine.reset_timers()
         if self.camera.is_running:
-            self.camera.release_fast("系统锁屏中 · 已释放红外摄像头")
+            self.camera.release_fast(t("系统锁屏中 · 已释放摄像头"))
         elif not was_locked:
-            self._on_camera_status_ui("系统锁屏中 · 已释放红外摄像头", False)
+            self._on_camera_status_ui(t("系统锁屏中 · 已释放摄像头"), False)
 
     def _on_session_unlocked(self, reason: str = "unlock") -> None:
         """Schedule clean IR camera resume after Windows Hello finishes releasing the sensor."""
@@ -1404,7 +1477,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._unlock_resume_at = time.monotonic() + 1.8
         self.privacy_engine.reset_timers()
         if self.cfg.master_enabled:
-            self._on_camera_status_ui("解锁恢复中 · 即将重新启用红外镜头...", False)
+            self._on_camera_status_ui(t("解锁恢复中 · 即将重新启用摄像头..."), False)
 
     def _on_hello_started(self, reason: str = "") -> None:
         """Instantly yield the IR camera when Windows Hello / Passkey prompt appears."""
@@ -1424,9 +1497,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.overlays.hide_all()
         self.privacy_engine.reset_timers()
         if self.camera.is_running:
-            self.camera.release_fast("Windows Hello 验证中 · 已自动让出红外镜头")
+            self.camera.release_fast(t("Windows Hello 验证中 · 已自动让出红外镜头"))
         elif not was_active:
-            self._on_camera_status_ui("Windows Hello 验证中 · 已自动让出红外镜头", False)
+            self._on_camera_status_ui(t("Windows Hello 验证中 · 已自动让出红外镜头"), False)
 
     def _on_hello_ended(self) -> None:
         """Schedule seamless IR camera recovery after Windows Hello prompt closes."""
@@ -1440,7 +1513,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._hello_resume_at = now + 1.2
         self.privacy_engine.reset_timers()
         if self.cfg.master_enabled and not self._session_locked:
-            self._on_camera_status_ui("Windows Hello 已完成 · 即将恢复感知...", False)
+            self._on_camera_status_ui(t("Windows Hello 已完成 · 即将恢复感知..."), False)
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
@@ -1453,7 +1526,8 @@ class MainWindow(QtWidgets.QMainWindow):
         super().hideEvent(event)
         self._preview_page_active = False
 
-    def _bind_signals(self) -> None:
+    def _connect_core_signals(self) -> None:
+        """Connect cross-thread signals once so live UI rebuilds never duplicate callbacks."""
         self.sig_vision_update.connect(self._on_vision_ui)
         self.sig_camera_status.connect(self._on_camera_status_ui)
         self.sig_event_added.connect(self._on_event_added)
@@ -1461,6 +1535,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sig_async_msg.connect(self._on_async_msg)
         self.sig_pad_battery.connect(self._on_pad_battery_ui)
 
+    def _bind_signals(self) -> None:
         for sw in [
             self.sw_presence, self.sw_pres_fade,
             self.sw_alert, self.sw_alert_look, self.sw_alert_badge, self.sw_alert_sound,
@@ -1478,6 +1553,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ]:
             sw.toggled.connect(self._save_ui_to_config)
         self.sw_autostart.toggled.connect(self._on_autostart_toggled)
+        self.cb_language.currentIndexChanged.connect(self._on_language_combo_changed)
 
         for cb in [
             self.cb_pres_action, self.cb_pres_mode, self.cb_alert_scope,
@@ -1546,38 +1622,43 @@ class MainWindow(QtWidgets.QMainWindow):
         cd_s = int(c.stranger_capture.cooldown_seconds)
         acts = []
         if c.privacy_alert.enabled and c.privacy_guard.enabled:
-            acts.append("全屏模糊")
+            acts.append(t("全屏模糊"))
         if c.privacy_alert.enabled and c.privacy_alert.show_floating_badge:
-            acts.append("边角视线图标")
+            acts.append(t("边角视线图标"))
         if c.watermark.enabled and c.watermark.mode == "on_stranger":
-            acts.append("屏幕水印")
+            acts.append(t("屏幕水印"))
         cap_acts = []
         if c.stranger_capture.enabled:
             if c.stranger_capture.local_rgb_capture_enabled:
-                cap_acts.append("本机高清彩照")
+                cap_acts.append(t("本机高清彩照"))
             if c.stranger_capture.adb_capture_enabled:
-                cap_acts.append("外置 ADB 拍照")
+                cap_acts.append(t("外置 ADB 拍照"))
             if c.stranger_capture.save_local_ir_snapshot:
-                cap_acts.append("监测镜头快照")
+                cap_acts.append(t("监测镜头快照"))
             if c.stranger_capture.feishu_webhook_enabled or c.stranger_capture.feishu_app_enabled:
                 has_img = bool(c.stranger_capture.feishu_app_id.strip() and c.stranger_capture.feishu_app_secret.strip())
-                cap_acts.append("飞书图文推送" if has_img else "飞书卡片推送")
+                cap_acts.append(t("飞书图文推送") if has_img else t("飞书卡片推送"))
             if c.stranger_capture.custom_webhook_enabled and c.stranger_capture.custom_webhook_url.strip():
-                cap_acts.append("通用 Webhook")
+                cap_acts.append(t("通用 Webhook"))
             if c.stranger_capture.desktop_toast_enabled:
-                cap_acts.append("托盘通知")
+                cap_acts.append(t("托盘通知"))
 
         if not c.stranger_capture.enabled:
-            self.lbl_chain_summary.setText("当前联动：记录与通知已关闭，仅运行「安全感知」防护。")
+            self.lbl_chain_summary.setText(t("当前联动：记录与通知已关闭，仅运行「安全感知」防护。"))
         else:
-            prefix = f"离席 ≥ {away_s} 秒后，" if c.stranger_capture.only_when_away else "全天候监测："
-            guard_txt = f"他人注视 {dwell_s:.1f} 秒 → {' + '.join(acts)}；" if acts else ""
-            rec_txt = f"注视达 {cap_s:.1f} 秒 → {' + '.join(cap_acts) if cap_acts else '事件日志'}（冷却 {cd_s} 秒）"
-            self.lbl_chain_summary.setText(f"当前联动：{prefix}{guard_txt}{rec_txt}")
+            prefix = t("离席 ≥ {sec} 秒后，", sec=away_s) if c.stranger_capture.only_when_away else t("全天候监测：")
+            guard_txt = t("他人注视 {sec:.1f} 秒 → {acts}；", sec=dwell_s, acts=" + ".join(acts)) if acts else ""
+            rec_txt = t(
+                "注视达 {sec:.1f} 秒 → {acts}（冷却 {cd} 秒）",
+                sec=cap_s,
+                acts=" + ".join(cap_acts) if cap_acts else t("事件日志"),
+                cd=cd_s,
+            )
+            self.lbl_chain_summary.setText(t("当前联动：{prefix}{guard}{rec}", prefix=prefix, guard=guard_txt, rec=rec_txt))
 
         if c.presence.enabled and c.presence.action == "lock" and c.stranger_capture.enabled and c.stranger_capture.only_when_away:
             self.lbl_chain_hint.setText(
-                "提示：Presence 设为「锁定屏幕」时，锁屏后将释放红外镜头供 Windows Hello 使用；如需离席后持续值守拍照，建议将离席动作改为「调暗屏幕」。"
+                t("提示：Presence 设为「锁定屏幕」时，锁屏后将释放红外镜头供 Windows Hello 使用；如需离席后持续值守拍照，建议将离席动作改为「调暗屏幕」。")
             )
             self.lbl_chain_hint.show()
         else:
@@ -1590,13 +1671,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_cam_source.blockSignals(True)
         try:
             self.cb_cam_source.clear()
-            self.cb_cam_source.addItem("自动选择（优先红外，无红外自动切换普通镜头）", ("auto", ""))
+            self.cb_cam_source.addItem(t("自动选择（优先红外，无红外自动切换普通镜头）"), ("auto", ""))
             for dev in devices:
                 self.cb_cam_source.addItem(dev.label, (dev.source_mode, dev.device_id))
             cur_key = (self.cfg.camera.source_mode, self.cfg.camera.device_id)
             idx = self.cb_cam_source.findData(cur_key)
             if idx < 0 and cur_key != ("auto", ""):
-                self.cb_cam_source.addItem(f"[已保存] {cur_key[0]}: {cur_key[1] or '默认'}", cur_key)
+                self.cb_cam_source.addItem(t("[已保存] {mode}: {dev}", mode=cur_key[0], dev=cur_key[1] or t("默认")), cur_key)
                 idx = self.cb_cam_source.count() - 1
             if idx >= 0:
                 self.cb_cam_source.setCurrentIndex(idx)
@@ -1607,7 +1688,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_rgb_dev.blockSignals(True)
             try:
                 self.cb_rgb_dev.clear()
-                self.cb_rgb_dev.addItem("自动选择本机彩色 RGB 摄像头", "auto")
+                self.cb_rgb_dev.addItem(t("自动选择本机彩色 RGB 摄像头"), "auto")
                 for dev in devices:
                     if dev.source_mode == "color":
                         self.cb_rgb_dev.addItem(dev.label, f"color:{dev.device_id}")
@@ -1616,7 +1697,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 cur_rgb = (self.cfg.stranger_capture.local_rgb_device or "auto").strip() or "auto"
                 r_idx = self.cb_rgb_dev.findData(cur_rgb)
                 if r_idx < 0 and cur_rgb != "auto":
-                    self.cb_rgb_dev.addItem(f"[已保存] {cur_rgb}", cur_rgb)
+                    self.cb_rgb_dev.addItem(t("[已保存] {dev}", dev=cur_rgb), cur_rgb)
                     r_idx = self.cb_rgb_dev.count() - 1
                 if r_idx >= 0:
                     self.cb_rgb_dev.setCurrentIndex(r_idx)
@@ -1726,9 +1807,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sw_low_res_det.setChecked(c.camera.low_res_detect)
             self._set_combo_data(self.cb_pose_mode, c.camera.head_pose_mode)
             self.sw_sface_low.setChecked(c.camera.sface_low_freq)
+            self._set_combo_data(self.cb_language, c.language)
             self.sw_autostart.setChecked(is_autostart_enabled())
             self.sw_start_min.setChecked(c.start_minimized)
             self.sw_close_tray.setChecked(c.minimize_to_tray)
+            self._refresh_language_button()
             self._update_owner_label()
             self._refresh_master_buttons()
             self._refresh_conditional_ui()
@@ -1867,7 +1950,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def _update_ir_torch_label(self, val: int) -> None:
-        self.lbl_ir_torch_val.setText("关闭" if val <= 0 else f"{val}%")
+        self.lbl_ir_torch_val.setText(t("关闭") if val <= 0 else f"{val}%")
 
     def _on_ir_torch_changed(self, val: int) -> None:
         val = max(0, min(100, int(val)))
@@ -1922,20 +2005,28 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             pix.setDevicePixelRatio(dpr)
             self.lbl_preview.setPixmap(pix)
-            lum_txt = "模式: 彩色 RGB" if frame.is_color else f"亮度: {frame.raw_mean10}/1023"
+            lum_txt = t("模式: 彩色 RGB") if frame.is_color else t("亮度: {val}/1023", val=frame.raw_mean10)
             self.lbl_fps_info.setText(
-                f"FPS: {self._measured_fps:.1f}  |  推理: {vision.inference_ms:.1f} ms  |  {lum_txt}"
+                t("FPS: {fps:.1f}  |  推理: {ms:.1f} ms  |  {lum}", fps=self._measured_fps, ms=vision.inference_ms, lum=lum_txt)
             )
             backend_lbl = {
                 "fused": "3D-PnP+6DRepNet",
-                "pnp3d": "仅 3D-PnP",
+                "pnp3d": t("仅 3D-PnP"),
                 "repnet6d": "6DRepNet",
-                "5pt": "5点省电",
+                "5pt": t("5点省电"),
             }.get(vision.pose_backend, vision.pose_backend)
             dw, dh = vision.detect_size
-            eff_tag = "（节能降频）" if (self.cfg.camera.adaptive_fps and self._last_eff_fps < self.cfg.camera.fps - 0.5) else ""
+            eff_tag = t("（节能降频）") if (self.cfg.camera.adaptive_fps and self._last_eff_fps < self.cfg.camera.fps - 0.5) else ""
             self.lbl_perf_status.setText(
-                f"当前算力：{self._measured_fps:.1f} FPS{eff_tag} · {dw}×{dh} 检测 · {backend_lbl} · {vision.inference_ms:.1f} ms"
+                t(
+                    "当前算力：{fps:.1f} FPS{eff} · {dw}×{dh} 检测 · {backend} · {ms:.1f} ms",
+                    fps=self._measured_fps,
+                    eff=eff_tag,
+                    dw=dw,
+                    dh=dh,
+                    backend=backend_lbl,
+                    ms=vision.inference_ms,
+                )
             )
             self.yaw_gauge.set_values(
                 vision.primary_yaw_deg,
@@ -1956,12 +2047,12 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self._session_locked or self.camera.is_running:
                 self._on_session_locked("watchdog")
             self.radar.update_tracking("gray", False, None, 0.0, [])
-            self.lbl_radar_title.setText("系统已锁屏")
-            self.lbl_radar_detail.setText("已释放红外摄像头，支持 Windows Hello")
+            self.lbl_radar_title.setText(t("系统已锁屏"))
+            self.lbl_radar_detail.setText(t("已释放摄像头，支持 Windows Hello"))
             if self._tray_color != "gray":
                 self._tray_color = "gray"
                 self.tray.setIcon(make_tray_icon("gray"))
-            self.tray.setToolTip(f"{__app_name__} — 系统已锁屏")
+            self.tray.setToolTip(f"{__app_name__} — {t('系统已锁屏')}")
             return
         elif self._session_locked:
             self._on_session_unlocked("watchdog")
@@ -1973,12 +2064,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._on_hello_started("watchdog")
             if self.isVisible():
                 self.radar.update_tracking("gray", False, None, 0.0, [])
-                self.lbl_radar_title.setText("Windows Hello 验证中")
-                self.lbl_radar_detail.setText("已自动让出红外摄像头，验证完成后自动恢复")
+                self.lbl_radar_title.setText(t("Windows Hello 验证中"))
+                self.lbl_radar_detail.setText(t("已自动让出红外摄像头，验证完成后自动恢复"))
             if self._tray_color != "gray":
                 self._tray_color = "gray"
                 self.tray.setIcon(make_tray_icon("gray"))
-            self.tray.setToolTip(f"{__app_name__} — Windows Hello 验证中")
+            self.tray.setToolTip(f"{__app_name__} — {t('Windows Hello 验证中')}")
             return
         elif self._hello_active:
             if (now - self._hello_started_at) >= 0.75:
@@ -1989,8 +2080,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if now < self._preview_blur_until:
             test_state = PrivacyTickState(
                 status_color="red",
-                status_title="正在预览模糊（3秒自动恢复）",
-                status_detail="按 Ctrl+Alt+B 可立即取消",
+                status_title=t("正在预览模糊（3秒自动恢复）"),
+                status_detail=t("按 Ctrl+Alt+B 可立即取消"),
             )
             for m in self.monitors:
                 test_state.monitor_commands[m.index] = MonitorOverlayCommand(
@@ -2108,20 +2199,26 @@ class MainWindow(QtWidgets.QMainWindow):
                     idx = st.focused_monitor_indices[0]
                     lbl = self.monitors[idx].label if 0 <= idx < len(self.monitors) else str(idx)
                     self.lbl_smart_mon.setText(
-                        f"当前注视屏幕：{lbl}（Yaw {rel_yaw_disp:+.1f}°）"
+                        t("当前注视屏幕：{lbl}（Yaw {yaw:+.1f}°）", lbl=lbl, yaw=rel_yaw_disp)
                     )
                 else:
                     names = [self.monitors[i].short_name for i in st.focused_monitor_indices if 0 <= i < len(self.monitors)]
                     self.lbl_smart_mon.setText(
-                        f"当前注视屏幕：{' + '.join(names)}（边缘缓冲 · Yaw {rel_yaw_disp:+.1f}°）"
+                        t("当前注视屏幕：{names}（边缘缓冲 · Yaw {yaw:+.1f}°）", names=" + ".join(names), yaw=rel_yaw_disp)
                     )
             else:
-                self.lbl_smart_mon.setText("当前注视屏幕：未注视 / 已离开")
+                self.lbl_smart_mon.setText(t("当前注视屏幕：未注视 / 已离开"))
 
         if st.status_color != self._tray_color:
             self._tray_color = st.status_color
             self.tray.setIcon(make_tray_icon(st.status_color))
         self.tray.setToolTip(f"{__app_name__} — {st.status_title}")
+
+    def _on_language_combo_changed(self) -> None:
+        if getattr(self, "_loading_ui", False):
+            return
+        lang = str(self.cb_language.currentData() or "auto")
+        self._apply_language_change(lang)
 
     def _on_autostart_toggled(self, checked: bool) -> None:
         if getattr(self, "_loading_ui", False):
@@ -2180,30 +2277,30 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _refresh_master_buttons(self) -> None:
         active = self.cfg.master_enabled and not self._latest_state.is_snoozed
-        self.btn_master.setText("暂停感知" if active else "启用感知")
-        self.act_tray_toggle.setText("暂停安全感知" if active else "恢复安全感知")
+        self.btn_master.setText(t("暂停感知") if active else t("启用感知"))
+        self.act_tray_toggle.setText(t("暂停安全感知") if active else t("恢复安全感知"))
 
     def _emergency_unblur(self) -> None:
         self._preview_blur_until = 0.0
         self.privacy_engine.trigger_emergency_unblur(10.0)
         self.overlays.hide_all()
-        self._show_toast("已紧急解除模糊", "屏幕保护已临时暂停 10 秒")
+        self._show_toast(t("已紧急解除模糊"), t("屏幕保护已临时暂停 10 秒"))
 
     def _preview_blur_3s(self) -> None:
         self._preview_blur_until = time.monotonic() + 3.0
 
     def _enroll_owner(self) -> None:
         if self._latest_frame is None:
-            QtWidgets.QMessageBox.warning(self, "无法录入", "尚未收到摄像头画面，请确认感知处于启用状态。")
+            QtWidgets.QMessageBox.warning(self, t("无法录入"), t("尚未收到摄像头画面，请确认感知处于启用状态。"))
             return
         src_img = self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced
         ok, msg, _cnt = self.vision_engine.enroll_owner_from_frame(src_img, replace=False)
         self._update_owner_label()
         if ok:
             append_event("owner_enroll", msg)
-            QtWidgets.QMessageBox.information(self, "本人特征录入成功", msg)
+            QtWidgets.QMessageBox.information(self, t("本人特征录入成功"), msg)
         else:
-            QtWidgets.QMessageBox.warning(self, "本人特征录入失败", msg)
+            QtWidgets.QMessageBox.warning(self, t("本人特征录入失败"), msg)
 
     def _clear_owner(self) -> None:
         self.vision_engine.clear_owner_embeddings()
@@ -2212,22 +2309,22 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_owner_label(self) -> None:
         cnt = self.vision_engine.owner_sample_count
         if not self.vision_engine.has_recognizer:
-            self.lbl_owner_status.setText("未找到人脸识别模型文件")
+            self.lbl_owner_status.setText(t("未找到人脸识别模型文件"))
         elif cnt == 0:
-            self.lbl_owner_status.setText("尚未录入本人特征（当前默认使用多人注视检测）")
+            self.lbl_owner_status.setText(t("尚未录入本人特征（当前默认使用多人注视检测）"))
         else:
-            self.lbl_owner_status.setText(f"已录入本人特征：{cnt} 组样本（可在「安全感知」启用本人身份识别）")
+            self.lbl_owner_status.setText(t("已录入本人特征：{cnt} 组样本（可在「安全感知」启用本人身份识别）", cnt=cnt))
 
     def _calibrate_center_yaw(self) -> None:
         if self._latest_vision is None or not self._latest_vision.user_present:
-            QtWidgets.QMessageBox.warning(self, "校准提示", "当前未检测到您的人脸，请正视主屏后重试。")
+            QtWidgets.QMessageBox.warning(self, t("校准提示"), t("当前未检测到您的人脸，请正视主屏后重试。"))
             return
         self.cfg.smart_display.center_yaw_deg = round(self._latest_vision.primary_yaw_deg, 2)
         save_config(self.cfg)
         QtWidgets.QMessageBox.information(
             self,
-            "正中基准已更新",
-            f"已将当前头部偏航角 {self.cfg.smart_display.center_yaw_deg:+.1f}° 设为中屏正中 0°。",
+            t("正中基准已更新"),
+            t("已将当前头部偏航角 {yaw:+.1f}° 设为中屏正中 0°。", yaw=self.cfg.smart_display.center_yaw_deg),
         )
 
     def _check_glance_conflict(self) -> None:
@@ -2258,7 +2355,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _test_local_rgb_capture(self) -> None:
         self._save_ui_to_config()
-        self.lbl_rgb_test.setText("正在唤起本机彩色摄像头抓拍，请稍候...")
+        self.lbl_rgb_test.setText(t("正在唤起本机彩色摄像头抓拍，请稍候..."))
         sc = self.cfg.stranger_capture
         active_is_color = bool(self.camera.active_is_color)
         latest_bgr = (
@@ -2272,8 +2369,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
                 p = CAPTURES_DIR / "test_rgb_capture.jpg"
                 cv2.imwrite(str(p), latest_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
-                self.sig_async_msg.emit("rgb", f"成功：已直接保存当前彩色镜头画面 -> {p.name}")
-                append_event("test_local_rgb", f"复用当前彩色镜头抓拍 -> {p}")
+                self.sig_async_msg.emit("rgb", t("成功：已直接保存当前彩色镜头画面 -> {name}", name=p.name))
+                append_event("test_local_rgb", f"RGB reuse -> {p}")
                 return
             ok, paths, msg = capture_local_rgb_photos(
                 CAPTURES_DIR,
@@ -2282,20 +2379,22 @@ class MainWindow(QtWidgets.QMainWindow):
                 burst_count=sc.local_rgb_burst_count,
             )
             extra = f" -> {os.path.basename(paths[0])}" if paths else ""
-            self.sig_async_msg.emit("rgb", f"{'成功' if ok else '提示'}：{msg}{extra}")
+            prefix = t("成功") if ok else t("提示")
+            self.sig_async_msg.emit("rgb", f"{prefix}：{msg}{extra}")
             append_event("test_local_rgb", f"{msg}{extra}")
 
         threading.Thread(target=work, daemon=True).start()
 
     def _test_adb_capture(self) -> None:
         self._save_ui_to_config()
-        self.lbl_adb_test.setText("正在后台调用平板静默拍照，请稍候...")
+        self.lbl_adb_test.setText(t("正在后台调用外置设备静默拍照，请稍候..."))
         cfg_copy = self.cfg.stranger_capture
 
         def work():
             ok, paths, msg = run_adb_photo_capture(cfg_copy, CAPTURES_DIR)
             extra = f" -> {paths[0]}" if paths else ""
-            self.sig_async_msg.emit("adb", f"{'成功' if ok else '失败'}：{msg}{extra}")
+            prefix = t("成功") if ok else t("失败")
+            self.sig_async_msg.emit("adb", f"{prefix}：{msg}{extra}")
             append_event("test_adb", f"{msg}{extra}")
 
         threading.Thread(target=work, daemon=True).start()
@@ -2304,7 +2403,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_ui_to_config()
         sc = self.cfg.stranger_capture
         has_img_creds = bool(sc.feishu_app_id.strip() and sc.feishu_app_secret.strip())
-        self.lbl_fs_test.setText("正在测试飞书图文推送..." if has_img_creds else "正在测试飞书状态卡片...")
+        self.lbl_fs_test.setText(t("正在测试飞书图文推送...") if has_img_creds else t("正在测试飞书状态卡片..."))
         img_paths = []
         if has_img_creds and self._latest_frame is not None:
             tmp_p = CAPTURES_DIR / "test_camera_preview.jpg"
@@ -2316,8 +2415,8 @@ class MainWindow(QtWidgets.QMainWindow):
         def work():
             _ok, msg = send_feishu_unified(
                 sc,
-                f"{__app_name__} 推送测试",
-                ["**状态**：飞书推送连通性测试成功" + ("（含免 chat_id 图片上传）" if img_paths else "")],
+                t("{app} 推送测试", app=__app_name__),
+                [t("**状态**：飞书推送连通性测试成功") + (t("（含免 chat_id 图片上传）") if img_paths else "")],
                 img_paths,
             )
             self.sig_async_msg.emit("fs", msg)
@@ -2327,15 +2426,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def _test_generic_webhook(self) -> None:
         self._save_ui_to_config()
         sc = self.cfg.stranger_capture
-        self.lbl_wh_test.setText("正在发送通用 Webhook 测试请求...")
+        self.lbl_wh_test.setText(t("正在发送通用 Webhook 测试请求..."))
 
         def work():
             _ok, msg = send_generic_webhook(
                 sc.custom_webhook_url,
                 sc.custom_webhook_token,
                 event_type="test",
-                title=f"{__app_name__} Webhook 连通性测试",
-                lines=["状态：OpenGlance 通用 Webhook 连通性测试成功"],
+                title=t("{app} Webhook 连通性测试", app=__app_name__),
+                lines=[t("状态：OpenGlance 通用 Webhook 连通性测试成功")],
                 severity="info",
                 metadata={"test": True},
             )
@@ -2345,7 +2444,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _simulate_full_capture(self) -> None:
         self._save_ui_to_config()
-        self.lbl_sim_test.setText("已触发一次完整记录与通知流程，请查看事件日志...")
+        self.lbl_sim_test.setText(t("已触发一次完整记录与通知流程，请查看事件日志..."))
         cap_src = (
             (self._latest_frame.bgr if self._latest_frame.bgr is not None else self._latest_frame.enhanced)
             if self._latest_frame is not None
@@ -2359,14 +2458,14 @@ class MainWindow(QtWidgets.QMainWindow):
         started = self.notifier.trigger_stranger_capture(
             self.cfg.stranger_capture,
             float(self.cfg.stranger_capture.trigger_seconds),
-            "模拟测试",
+            t("模拟测试"),
             2,
             cap_src,
             ann,
             active_is_color=bool(self._latest_frame.is_color) if self._latest_frame is not None else False,
         )
         if not started:
-            self.lbl_sim_test.setText("已有记录任务正在执行中，请稍候...")
+            self.lbl_sim_test.setText(t("已有记录任务正在执行中，请稍候..."))
 
     def _on_pad_battery_ui(self, status: PadBatteryStatus) -> None:
         self._latest_pad_battery = status
@@ -2374,12 +2473,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _refresh_pad_battery_now(self) -> None:
         self._save_ui_to_config()
-        self.lbl_pad_bat_detail.setText("正在通过 ADB 检测平板电量...")
+        self.lbl_pad_bat_detail.setText(t("正在通过 ADB 检测外置设备电量..."))
         self.pad_battery_monitor.trigger_poll_now()
 
     def _test_pad_battery_alert(self) -> None:
         self._save_ui_to_config()
-        self.lbl_pad_bat_test.setText("正在获取实时电量并发送告警测试...")
+        self.lbl_pad_bat_test.setText(t("正在获取实时电量并发送告警测试..."))
         self.pad_battery_monitor.send_test_alert(
             on_done=lambda msg: self.sig_async_msg.emit("pad_bat", msg)
         )
@@ -2438,7 +2537,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._really_quit and self.cfg.minimize_to_tray:
             event.ignore()
             self.hide()
-            self.tray.showMessage(f"{__app_name__} 仍在后台运行", "已最小化到系统托盘，右键图标可彻底退出。", make_tray_icon(self._tray_color), 2500)
+            self.tray.showMessage(
+                t("{app} 仍在后台运行", app=__app_name__),
+                t("已最小化到系统托盘，右键图标可彻底退出。"),
+                make_tray_icon(self._tray_color),
+                2500,
+            )
             return
         self._shutdown()
         event.accept()

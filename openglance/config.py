@@ -16,6 +16,7 @@ DATA_DIR = APP_DIR / "data"
 CAPTURES_DIR = APP_DIR / "captures"
 MODELS_DIR = APP_DIR / "models"
 ASSETS_DIR = APP_DIR / "assets"
+LOCALES_DIR = APP_DIR / "locales"
 NATIVE_EXE = APP_DIR / "native" / "IrCapture.exe"
 CONFIG_PATH = DATA_DIR / "config.json"
 EVENTS_PATH = DATA_DIR / "events.jsonl"
@@ -163,6 +164,7 @@ class CameraConfig:
 class AppConfig:
     master_enabled: bool = True
     theme: str = "system"  # system | dark | light
+    language: str = "auto"  # auto | zh_CN | zh_TW | en_US (or custom locales/<code>.json)
     minimize_to_tray: bool = True
     start_minimized: bool = False
     camera: CameraConfig = field(default_factory=CameraConfig)
@@ -214,9 +216,14 @@ class AppConfig:
         sc.local_rgb_warmup_ms = max(200, min(4000, int(sc.local_rgb_warmup_ms)))
         sc.local_rgb_burst_count = max(1, min(3, int(sc.local_rgb_burst_count)))
 
+        lang_raw = str(data.get("language", "auto") or "auto").strip()
+        if not lang_raw or any(ch in lang_raw for ch in ("/", "\\", "..")):
+            lang_raw = "auto"
+
         return cls(
             master_enabled=bool(data.get("master_enabled", True)),
             theme=str(data.get("theme", "system")) if data.get("theme") in ("system", "dark", "light") else "system",
+            language=lang_raw,
             minimize_to_tray=bool(data.get("minimize_to_tray", True)),
             start_minimized=bool(data.get("start_minimized", False)),
             camera=cam,

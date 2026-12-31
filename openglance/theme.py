@@ -11,6 +11,7 @@ from typing import List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .config import APP_DIR
+from .i18n import t, ui_font_family
 
 
 @dataclass(frozen=True)
@@ -1035,16 +1036,16 @@ class YawGaugeWidget(QtWidgets.QWidget):
         p.drawLine(QtCore.QPointF(x0, bar.top() - 2), QtCore.QPointF(x0, bar.bottom() + 2))
 
         p.setPen(QtGui.QColor(t.text_muted))
-        p.setFont(QtGui.QFont("Microsoft YaHei UI", 8.5))
-        p.drawText(int(xl_away), 15, "左屏")
-        p.drawText(int((xl_in + xr_in) / 2 - 12), 15, "中屏")
-        p.drawText(int(xr_away - 24), 15, "右屏")
+        p.setFont(QtGui.QFont(ui_font_family(), 8.5))
+        p.drawText(int(xl_away), 15, t("左屏"))
+        p.drawText(int((xl_in + xr_in) / 2 - 14), 15, t("中屏"))
+        p.drawText(int(xr_away - 28), 15, t("右屏"))
         if eff_l > 0.2:
             p.setPen(QtGui.QColor("#22D3EE" if t.is_dark else "#0891B2"))
-            p.drawText(int((xl_out + xl_in) / 2 - 11), 15, "边缘")
+            p.drawText(int((xl_out + xl_in) / 2 - 12), 15, t("边缘"))
         if eff_r > 0.2:
             p.setPen(QtGui.QColor("#22D3EE" if t.is_dark else "#0891B2"))
-            p.drawText(int((xr_in + xr_out) / 2 - 11), 15, "边缘")
+            p.drawText(int((xr_in + xr_out) / 2 - 12), 15, t("边缘"))
 
         rel = self._yaw - self._center
         px = x_of(rel)
@@ -1055,18 +1056,24 @@ class YawGaugeWidget(QtWidgets.QWidget):
         zone_tag = ""
         if self._present:
             if abs(rel) > self._away_th:
-                zone_tag = " · 离屏"
+                zone_tag = t(" · 离屏")
             elif eff_l > 0 and -(self._left_th + eff_l) <= rel <= -(self._left_th - eff_l):
-                zone_tag = " · 左+中边缘缓冲"
+                zone_tag = t(" · 左+中边缘缓冲")
             elif eff_r > 0 and (self._right_th - eff_r) <= rel <= (self._right_th + eff_r):
-                zone_tag = " · 中+右边缘缓冲"
+                zone_tag = t(" · 中+右边缘缓冲")
 
         p.setPen(QtGui.QColor(t.text_sub))
-        p.setFont(QtGui.QFont("Microsoft YaHei UI", 9))
+        p.setFont(QtGui.QFont(ui_font_family(), 9))
         txt = (
-            f"相对偏航：{rel:+.1f}°{zone_tag}（原始 {self._yaw:+.1f}°，基准 {self._center:+.1f}°）"
+            t(
+                "相对偏航：{rel:+.1f}°{zone}（原始 {raw:+.1f}°，基准 {center:+.1f}°）",
+                rel=rel,
+                zone=zone_tag,
+                raw=self._yaw,
+                center=self._center,
+            )
             if self._present
-            else "未检测到人脸"
+            else t("未检测到人脸")
         )
         p.drawText(12, h - 4, txt)
         p.end()

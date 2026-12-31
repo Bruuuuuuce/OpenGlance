@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from .config import APP_DIR, NATIVE_EXE
+from .i18n import t
 
 
 @dataclass
@@ -66,15 +67,15 @@ def enumerate_cameras(exe_path: Path = NATIVE_EXE) -> List[CameraDevice]:
                         name = parts[2].strip() or "Camera"
                         dev_id = parts[3].strip()
                         if kind == "ir":
-                            devices.append(CameraDevice("ir", dev_id, name, f"[红外] {name}"))
+                            devices.append(CameraDevice("ir", dev_id, name, t("[红外] {name}", name=name)))
                         elif kind == "color":
-                            devices.append(CameraDevice("color", dev_id, name, f"[彩色] {name}"))
+                            devices.append(CameraDevice("color", dev_id, name, t("[彩色] {name}", name=name)))
         except Exception:
             pass
 
     # Always provide standard DirectShow / Virtual camera slots (OBS Virtual Cam, DroidCam, Camo, USB webcams)
-    devices.append(CameraDevice("opencv", "0", "DirectShow #0", "[通用/虚拟镜头] DirectShow #0"))
-    devices.append(CameraDevice("opencv", "1", "DirectShow #1", "[通用/虚拟镜头] DirectShow #1"))
+    devices.append(CameraDevice("opencv", "0", "DirectShow #0", t("[通用/虚拟镜头] DirectShow #0")))
+    devices.append(CameraDevice("opencv", "1", "DirectShow #1", t("[通用/虚拟镜头] DirectShow #1")))
     return devices
 
 
@@ -176,7 +177,7 @@ class IrCameraBridge:
             return
         was_running = self._running
         if was_running:
-            self.stop("正在切换摄像头...")
+            self.stop(t("正在切换摄像头..."))
         self._source_mode = new_mode
         self._device_id = new_dev
         if was_running:
@@ -288,7 +289,7 @@ class IrCameraBridge:
             return True
         build_script = APP_DIR / "scripts" / "build_native.ps1"
         if build_script.is_file():
-            self._emit_status("首次启动：正在编译原生采集组件...", False)
+            self._emit_status(t("首次启动：正在编译原生采集组件..."), False)
             try:
                 subprocess.run(
                     ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(build_script)],
@@ -303,11 +304,11 @@ class IrCameraBridge:
     def _run_opencv_loop(self, device_spec: str) -> None:
         """Capture standard RGB / USB / DirectShow virtual camera or RTSP URL via OpenCV."""
         src_arg: object = 0
-        label = "通用镜头 #0"
+        label = t("通用镜头 #0")
         spec = (device_spec or "").strip()
         if spec.startswith(("rtsp://", "http://", "https://")):
             src_arg = spec
-            label = "网络流镜头"
+            label = t("网络流镜头")
             cap = cv2.VideoCapture(src_arg)
         else:
             try:
@@ -315,14 +316,14 @@ class IrCameraBridge:
             except ValueError:
                 idx = 0
             src_arg = idx
-            label = f"通用/虚拟镜头 #{idx}"
+            label = t("通用/虚拟镜头 #{idx}", idx=idx)
             cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
             if not cap.isOpened():
                 cap.release()
                 cap = cv2.VideoCapture(idx)
 
         if not cap.isOpened():
-            self._emit_status(f"未打开 {label}，重连中...", False)
+            self._emit_status(t("未打开 {label}，重连中...", label=label), False)
             self._stop_ev.wait(2.5)
             return
 
@@ -339,7 +340,7 @@ class IrCameraBridge:
                 ok, bgr = cap.read()
                 if not ok or bgr is None or bgr.size == 0:
                     if not ready_emitted:
-                        self._emit_status(f"{label} 读取画面失败，重连中...", False)
+                        self._emit_status(t("{label} 读取画面失败，重连中...", label=label), False)
                     break
 
                 now_mono = time.monotonic()
@@ -358,7 +359,7 @@ class IrCameraBridge:
 
                 if not ready_emitted:
                     ready_emitted = True
-                    self._emit_status(f"{label}已就绪 · {w}x{h} RGB", True)
+                    self._emit_status(t("{label}已就绪 · {w}x{h} RGB", label=label, w=w, h=h), True)
 
                 gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
                 mean10 = int(round(float(np.mean(gray)) * 4.0))
@@ -403,7 +404,7 @@ class IrCameraBridge:
                     if not self._stop_ev.is_set():
                         self._stop_ev.wait(1.8)
                     continue
-                self._emit_status(f"缺少底层采集组件：{self.exe_path.name}（请运行 scripts\\build_native.ps1）", False)
+                self._emit_status(t("缺少底层采集组件：{name}（请运行 scripts\\build_native.ps1）", name=self.exe_path.name), False)
                 self._stop_ev.wait(3.0)
                 continue
 
@@ -433,7 +434,7 @@ class IrCameraBridge:
                     creationflags=creationflags,
                 )
             except Exception as e:
-                self._emit_status(f"启动采集组件失败：{e}", False)
+                self._emit_status(t("启动采集组件失败：{err}", err=e), False)
                 self._stop_ev.wait(2.0)
                 continue
 
@@ -460,9 +461,9 @@ class IrCameraBridge:
                                 is_col = bool(m_kind and m_kind.group(1) == "color")
                                 self._active_is_color = is_col
                                 self._active_torch_supported = bool(m_torch and m_torch.group(1) == "1")
-                                shared_tag = "（共享）" if (m_mode and m_mode.group(1) == "SharedReadOnly") else ""
-                                kind_lbl = "彩色镜头" if is_col else "红外镜头"
-                                self._emit_status(f"{kind_lbl}已就绪 · {dim}{shared_tag}", True)
+                                shared_tag = t("（共享）") if (m_mode and m_mode.group(1) == "SharedReadOnly") else ""
+                                kind_lbl = t("彩色镜头") if is_col else t("红外镜头")
+                                self._emit_status(t("{kind}已就绪 · {dim}{shared}", kind=kind_lbl, dim=dim, shared=shared_tag), True)
                 except Exception:
                     pass
 
@@ -529,13 +530,13 @@ class IrCameraBridge:
             if not self._stop_ev.is_set():
                 # Auto fallback to OpenCV DirectShow if WinRT found zero cameras (e.g., virtual cam only PC)
                 if self._source_mode == "auto" and not got_any_frame and exit_rc == 2:
-                    self._emit_status("未检测到 WinRT 镜头，自动尝试通用/虚拟摄像头...", False)
+                    self._emit_status(t("未检测到 WinRT 镜头，自动尝试通用/虚拟摄像头..."), False)
                     self._run_opencv_loop("0")
                     if not self._stop_ev.is_set():
                         self._stop_ev.wait(1.8)
                     continue
-                reason = err_lines[-1] if err_lines else "采集流中断"
-                self._emit_status(f"摄像头重连中（{reason}）...", False)
+                reason = err_lines[-1] if err_lines else t("采集流中断")
+                self._emit_status(t("摄像头重连中（{reason}）...", reason=reason), False)
                 self._stop_ev.wait(1.8)
 
 
@@ -578,7 +579,7 @@ def capture_local_rgb_photos(
     if not exe_path.is_file():
         if spec == "auto":
             return _capture_rgb_via_opencv(out_dir, "0", warm, count, ts)
-        return False, [], f"找不到原生采集程序：{exe_path.name}"
+        return False, [], t("找不到原生采集程序：{name}", name=exe_path.name)
 
     dev_id = spec.split(":", 1)[1].strip() if spec.lower().startswith("color:") else ""
     cmd = [
@@ -607,7 +608,7 @@ def capture_local_rgb_photos(
             creationflags=creationflags,
         )
     except Exception as e:
-        return False, [], f"启动本机彩照采集失败：{e}"
+        return False, [], t("启动本机彩照采集失败：{err}", err=e)
 
     def _drain_err() -> None:
         if proc.stderr is None:
@@ -657,11 +658,11 @@ def capture_local_rgb_photos(
 
     rc = proc.returncode
     if saved:
-        return True, saved, f"本机高清彩照成功（{len(saved)}张 · {last_wh[0]}×{last_wh[1]}）"
+        return True, saved, t("本机高清彩照成功（{cnt}张 · {w}×{h}）", cnt=len(saved), w=last_wh[0], h=last_wh[1])
     if rc == 2:
-        return False, [], "未检测到可用的本机彩色 RGB 摄像头（如需使用虚拟镜头，请手动选择 DirectShow 设备）"
+        return False, [], t("未检测到可用的本机彩色 RGB 摄像头（如需使用虚拟镜头，请手动选择 DirectShow 设备）")
     reason = err_lines[-1] if err_lines else f"exit={rc}"
-    return False, [], f"本机彩照抓拍失败：{reason}"
+    return False, [], t("本机彩照抓拍失败：{reason}", reason=reason)
 
 
 def _capture_rgb_via_opencv(
@@ -679,7 +680,7 @@ def _capture_rgb_via_opencv(
         cap = cv2.VideoCapture(src)
     if not cap.isOpened():
         cap.release()
-        return False, [], f"无法打开本地/虚拟摄像头（{target}）"
+        return False, [], t("无法打开本地/虚拟摄像头（{target}）", target=target)
 
     saved: List[str] = []
     last_wh = (0, 0)
@@ -710,5 +711,5 @@ def _capture_rgb_via_opencv(
         cap.release()
 
     if saved:
-        return True, saved, f"本机彩照成功（{len(saved)}张 · {last_wh[0]}×{last_wh[1]}）"
-    return False, [], f"未能从摄像头（{target}）读取有效画面"
+        return True, saved, t("本机彩照成功（{cnt}张 · {w}×{h}）", cnt=len(saved), w=last_wh[0], h=last_wh[1])
+    return False, [], t("未能从摄像头（{target}）读取有效画面", target=target)

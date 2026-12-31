@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from openglance import __app_name__, __version__
 from openglance.config import APP_DIR, CRASH_LOG_PATH, MODELS_DIR, NATIVE_EXE, ensure_dirs, load_config
+from openglance.i18n import set_language, t, ui_font_family
 from openglance.startup import check_required_models, is_frozen, log_crash
 from openglance.theme import build_brand_icon, build_palette, ensure_app_ico, resolve_theme
 from openglance.ui_main import MainWindow
@@ -45,9 +46,12 @@ def install_crash_handlers() -> None:
             if app is not None:
                 QtWidgets.QMessageBox.critical(
                     None,
-                    f"{__app_name__} 运行异常",
-                    f"程序遇到未处理异常并已记录诊断日志：\n{log_path}\n\n"
-                    f"错误摘要：{exc_type.__name__}: {exc_value}",
+                    t("{app} 运行异常", app=__app_name__),
+                    t(
+                        "程序遇到未处理异常并已记录诊断日志：\n{path}\n\n错误摘要：{err}",
+                        path=str(log_path),
+                        err=f"{exc_type.__name__}: {exc_value}",
+                    ),
                 )
         except Exception:
             pass
@@ -115,6 +119,8 @@ def main() -> int:
         QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     ensure_dirs()
+    cfg = load_config()
+    set_language(cfg.language)
     install_crash_handlers()
 
     # Single-instance mutex so double-clicking launcher twice doesn't fight over the camera
@@ -123,19 +129,18 @@ def main() -> int:
         app = QtWidgets.QApplication(sys.argv)
         QtWidgets.QMessageBox.information(
             None,
-            f"{__app_name__} 已在运行",
-            f"{__app_name__} 已经在后台运行中，请点击任务栏右下角系统托盘图标打开主界面。",
+            t("{app} 已在运行", app=__app_name__),
+            t("{app} 已经在后台运行中，请点击任务栏右下角系统托盘图标打开主界面。", app=__app_name__),
         )
         return 0
 
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
-    font = QtGui.QFont("Microsoft YaHei UI", 10)
+    font = QtGui.QFont(ui_font_family(), 10)
     font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
     font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
     app.setFont(font)
 
-    cfg = load_config()
     app.setPalette(build_palette(resolve_theme(cfg.theme)))
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(__app_name__)
@@ -145,15 +150,19 @@ def main() -> int:
     missing_models = check_required_models()
     if missing_models:
         hint = (
-            "如果您下载的是便携发布版，请确保完整解压压缩包内的 models 文件夹。"
+            t("如果您下载的是便携发布版，请确保完整解压压缩包内的 models 文件夹。")
             if is_frozen()
-            else "请先在项目目录执行以下命令下载并校验开源模型：\npython scripts/download_models.py"
+            else t("请先在项目目录执行以下命令下载并校验开源模型：\npython scripts/download_models.py")
         )
         QtWidgets.QMessageBox.warning(
             None,
-            f"{__app_name__} 缺少视觉模型文件",
-            f"未在以下目录找到必需的 ONNX 模型文件：\n{MODELS_DIR}\n\n"
-            f"缺失文件：{', '.join(missing_models)}\n\n{hint}",
+            t("{app} 缺少视觉模型文件", app=__app_name__),
+            t(
+                "未在以下目录找到必需的 ONNX 模型文件：\n{models_dir}\n\n缺失文件：{files}\n\n{hint}",
+                models_dir=str(MODELS_DIR),
+                files=", ".join(missing_models),
+                hint=hint,
+            ),
         )
         if mutex:
             ctypes.windll.kernel32.CloseHandle(mutex)

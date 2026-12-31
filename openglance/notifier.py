@@ -23,6 +23,7 @@ import requests
 from . import __app_name__
 from .camera_bridge import capture_local_rgb_photos
 from .config import CAPTURES_DIR, EVENTS_PATH, StrangerCaptureConfig, ensure_dirs
+from .i18n import format_direction, t
 
 
 def append_event(event_type: str, summary: str, details: Optional[Dict] = None) -> Dict:
@@ -61,13 +62,13 @@ def load_recent_events(limit: int = 120) -> List[Dict]:
 def run_adb_photo_capture(cfg: StrangerCaptureConfig, out_dir: Path = CAPTURES_DIR) -> Tuple[bool, List[str], str]:
     """Invoke external ADB capture script (e.g. pad-photo.ps1) headlessly."""
     if not (cfg.adb_script_path or "").strip():
-        return False, [], "未配置外部拍照脚本路径"
+        return False, [], t("未配置外部拍照脚本路径")
     script = Path(cfg.adb_script_path)
     if not script.is_file():
-        return False, [], f"找不到拍照脚本：{script}"
+        return False, [], t("找不到拍照脚本：{script}", script=script)
     pad_ip = (cfg.adb_pad_ip or "").strip()
     if not pad_ip:
-        return False, [], "未填写平板 IP 地址"
+        return False, [], t("未填写外置设备 IP 地址")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -100,9 +101,9 @@ def run_adb_photo_capture(cfg: StrangerCaptureConfig, out_dir: Path = CAPTURES_D
             errors="replace",
         )
     except subprocess.TimeoutExpired:
-        return False, [], "ADB 平板拍照超时（>35秒）"
+        return False, [], t("ADB 外置拍照超时（>35秒）")
     except Exception as e:
-        return False, [], f"启动 pad-photo.ps1 失败：{e}"
+        return False, [], t("启动外部拍照脚本失败：{err}", err=e)
 
     output = (proc.stdout or "") + "\n" + (proc.stderr or "")
     saved: List[str] = []
@@ -114,9 +115,9 @@ def run_adb_photo_capture(cfg: StrangerCaptureConfig, out_dir: Path = CAPTURES_D
                 saved.append(p)
 
     if proc.returncode == 0 and saved:
-        return True, saved, f"平板拍照成功（{len(saved)}张）"
+        return True, saved, t("外置拍照成功（{cnt}张）", cnt=len(saved))
     msg = " ".join(l.strip() for l in output.splitlines() if l.strip())[-240:]
-    return False, saved, f"平板拍照失败（exit={proc.returncode}）：{msg or '未知错误'}"
+    return False, saved, t("外置拍照失败（exit={rc}）：{msg}", rc=proc.returncode, msg=msg or t("未知错误"))
 
 
 def upload_feishu_images(
@@ -173,7 +174,7 @@ def send_feishu_webhook(
     template: str = "wathet",
 ) -> Tuple[bool, str]:
     if not url.strip():
-        return False, "未填写飞书 Webhook URL"
+        return False, t("未填写飞书 Webhook URL")
 
     elements: List[Dict] = [{"tag": "markdown", "content": "\n".join(lines)}]
     for ik in (image_keys or []):
@@ -207,11 +208,11 @@ def send_feishu_webhook(
         data = r.json() if r.content else {}
         if r.status_code == 200 and (data.get("code") == 0 or data.get("StatusCode") == 0):
             if image_keys:
-                return True, f"飞书图文卡片发送成功（附带 {len(image_keys)} 张图片）"
-            return True, "飞书状态卡片发送成功"
-        return False, f"飞书发送失败：HTTP {r.status_code} {str(data)[:160]}"
+                return True, t("飞书图文卡片发送成功（附带 {cnt} 张图片）", cnt=len(image_keys))
+            return True, t("飞书状态卡片发送成功")
+        return False, t("飞书发送失败：HTTP {code} {detail}", code=r.status_code, detail=str(data)[:160])
     except Exception as e:
-        return False, f"飞书发送异常：{e}"
+        return False, t("飞书发送异常：{err}", err=e)
 
 
 def send_feishu_unified(
@@ -345,7 +346,7 @@ def send_generic_webhook(
     """Send structured JSON webhook for Home Assistant, n8n, Bark, Slack/Discord/DingTalk/WeCom relays, etc."""
     endpoint = (url or "").strip()
     if not endpoint:
-        return False, "未填写通用 Webhook URL"
+        return False, t("未填写通用 Webhook URL")
 
     payload = {
         "app": __app_name__,
@@ -365,10 +366,10 @@ def send_generic_webhook(
     try:
         r = requests.post(endpoint, json=payload, headers=headers, timeout=12)
         if 200 <= r.status_code < 300:
-            return True, f"通用 Webhook 推送成功（HTTP {r.status_code}）"
-        return False, f"通用 Webhook 推送失败：HTTP {r.status_code} {r.text[:120]}"
+            return True, t("通用 Webhook 推送成功（HTTP {code}）", code=r.status_code)
+        return False, t("通用 Webhook 推送失败：HTTP {code} {detail}", code=r.status_code, detail=r.text[:120])
     except Exception as e:
-        return False, f"通用 Webhook 异常：{e}"
+        return False, t("通用 Webhook 异常：{err}", err=e)
 
 
 @dataclass
@@ -506,8 +507,8 @@ class CaptureNotifier:
 
         if cfg.desktop_toast_enabled and self._on_toast:
             self._on_toast(
-                "屏幕状态提醒",
-                f"方位：{direction} | 持续 {dwell_sec:.1f}s | 正在后台记录...",
+                t("屏幕状态提醒"),
+                t("方位：{dir} | 持续 {sec:.1f}s | 正在后台记录...", dir=format_direction(direction), sec=dwell_sec),
             )
 
         if cfg.save_local_ir_snapshot:
@@ -532,7 +533,7 @@ class CaptureNotifier:
                 p_rgb = CAPTURES_DIR / f"rgb_capture_{ts}.jpg"
                 if cv2.imwrite(str(p_rgb), ir_gray, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
                     saved_rgb.append(str(p_rgb))
-                    notes.append("复用当前彩色镜头抓拍（1张）")
+                    notes.append(t("复用当前彩色镜头抓拍（1张）"))
             else:
                 ok_rgb, paths_rgb, msg_rgb = capture_local_rgb_photos(
                     CAPTURES_DIR,
@@ -543,29 +544,30 @@ class CaptureNotifier:
                 saved_rgb.extend(paths_rgb)
                 notes.append(msg_rgb)
                 if ok_rgb and cfg.desktop_toast_enabled and self._on_toast:
-                    self._on_toast("本机高清抓拍已完成", f"{msg_rgb} -> {os.path.basename(paths_rgb[0])}")
+                    self._on_toast(t("本机高清抓拍已完成"), f"{msg_rgb} -> {os.path.basename(paths_rgb[0])}")
 
         if cfg.adb_capture_enabled:
             ok, paths, msg = run_adb_photo_capture(cfg, CAPTURES_DIR)
             saved_adb.extend(paths)
             notes.append(msg)
             if ok and cfg.desktop_toast_enabled and self._on_toast:
-                self._on_toast("自动记录已完成", f"{msg} -> {os.path.basename(paths[0])}")
+                self._on_toast(t("自动记录已完成"), f"{msg} -> {os.path.basename(paths[0])}")
 
-        card_title = f"屏幕状态提醒（{direction}）"
+        dir_lbl = format_direction(direction)
+        card_title = t("屏幕状态提醒（{dir}）", dir=dir_lbl)
         card_lines = [
-            f"**时间**：{now_str}",
-            f"**状态**：检测到他人持续注视屏幕 **{dwell_sec:.1f} 秒**",
-            f"**方位**：{direction} ｜ **画面人数**：{face_count}",
+            t("**时间**：{ts}", ts=now_str),
+            t("**状态**：检测到他人持续注视屏幕 **{sec:.1f} 秒**", sec=dwell_sec),
+            t("**方位**：{dir} ｜ **画面人数**：{cnt}", dir=dir_lbl, cnt=face_count),
         ]
         if saved_rgb:
-            card_lines.append(f"**本机彩照**：`{', '.join(os.path.basename(x) for x in saved_rgb)}`")
+            card_lines.append(t("**本机彩照**：`{files}`", files=", ".join(os.path.basename(x) for x in saved_rgb)))
         if saved_adb:
-            card_lines.append(f"**外置设备快照**：`{', '.join(os.path.basename(x) for x in saved_adb)}`")
+            card_lines.append(t("**外置设备快照**：`{files}`", files=", ".join(os.path.basename(x) for x in saved_adb)))
         if saved_local:
-            card_lines.append(f"**监测镜头快照**：`{', '.join(os.path.basename(x) for x in saved_local)}`")
+            card_lines.append(t("**监测镜头快照**：`{files}`", files=", ".join(os.path.basename(x) for x in saved_local)))
         if notes:
-            card_lines.append(f"**执行详情**：{'；'.join(notes)}")
+            card_lines.append(t("**执行详情**：{notes}", notes="；".join(notes)))
 
         imgs = list(saved_rgb) + list(saved_adb)
         if cfg.feishu_send_ir_fallback and saved_local:
@@ -594,7 +596,12 @@ class CaptureNotifier:
 
         rec = append_event(
             "auto_record",
-            f"他人注视 {dwell_sec:.1f}s（{direction}）| {'；'.join(notes) if notes else '已本地留存'}",
+            t(
+                "他人注视 {sec:.1f}s（{dir}）| {detail}",
+                sec=dwell_sec,
+                dir=dir_lbl,
+                detail="；".join(notes) if notes else t("已本地留存"),
+            ),
             {
                 "dwell_sec": round(dwell_sec, 2),
                 "direction": direction,

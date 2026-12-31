@@ -6,6 +6,7 @@
 
 [![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#安装与使用)
 [![Cameras](https://img.shields.io/badge/cameras-Windows%20Hello%20IR%20%7C%20RGB%20%7C%20Virtual-14B8A6)](#摄像头兼容矩阵)
+[![Languages](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%7C%20%E7%B9%81%E9%AB%94%20%7C%20English-0EA5E9)](#核心特性)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#方式二从源码运行或自行打包)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
@@ -46,7 +47,8 @@
 - **零外设本地抓拍与可扩展通知**
   - **无需外置设备即可自动留存**：支持保存当前监测镜头快照（可选仅标注图 / 仅原图 / 原图与标注图同存）；双摄笔记本在红外监测时还可开启「**本机高清彩色镜头抓拍**」，触发瞬间唤起内置/外接彩色镜头连拍 1～3 张 `1080p`/`720p` 彩照并立即关闭镜头。
   - **通知与可选外设扩展**：抽象 `NotificationChannel` 接口，内置**飞书推送**（支持 Webhook 卡片及免 `chat_id` 图文上传）与**通用 JSON Webhook**（可直接对接 Home Assistant、n8n、Bark、企微/钉钉中转等）；另提供可选外置 ADB 拍照脚本模板（`scripts/adb_photo_example.ps1`）及 Android 设备电量监控。
-- **面向日常使用的桌面细节**
+- **面向日常使用的桌面细节与多语言界面**
+  - **内置多语言（简体中文 / 繁體中文 / English）**：自动识别 Windows 系统显示语言，支持在侧边栏或设置中**免重启实时切换**；同时支持在 `locales/` 目录放入自定义 JSON 语言包零代码扩展新语言。
   - 跟随系统深浅色/深色/浅色主题、一键**开机自启动**（写入当前用户注册表，无需管理员权限）、静默启动进托盘、单实例防多开、一键跳转 Windows 相机隐私设置与 `data/crash.log` 本地诊断日志。
 
 ---

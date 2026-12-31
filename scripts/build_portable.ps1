@@ -39,12 +39,15 @@ try {
     }
 
     Write-Host "[OpenGlance] Step 4/5: Staging portable runtime assets & models ..."
-    foreach ($sub in @("native", "models", "assets", "data", "captures", "scripts")) {
+    foreach ($sub in @("native", "models", "assets", "locales", "data", "captures", "scripts")) {
         New-Item -ItemType Directory -Path (Join-Path $bundle $sub) -Force | Out-Null
     }
     Copy-Item -Path (Join-Path $root "native\IrCapture.exe"), (Join-Path $root "native\IrCapture.cs") -Destination (Join-Path $bundle "native") -Force
     Copy-Item -Path (Join-Path $root "models\*.onnx") -Destination (Join-Path $bundle "models") -Force
     Copy-Item -Path (Join-Path $root "assets\app_icon.ico") -Destination (Join-Path $bundle "assets") -Force
+    if (Test-Path (Join-Path $root "locales")) {
+        Copy-Item -Path (Join-Path $root "locales\*.json") -Destination (Join-Path $bundle "locales") -Force
+    }
     Copy-Item -Path (Join-Path $root "data\config.example.json") -Destination (Join-Path $bundle "data") -Force
     Copy-Item -Path (Join-Path $root "scripts\adb_photo_example.ps1") -Destination (Join-Path $bundle "scripts") -Force
     foreach ($doc in @("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "README.zh-CN.md", "CHANGELOG.md")) {

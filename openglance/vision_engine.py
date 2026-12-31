@@ -11,6 +11,7 @@ import numpy as np
 
 from .config import AppConfig, MODELS_DIR, OWNER_EMB_PATH
 from .head_pose import AdaptivePoseKalman, FrontierHeadPoseEstimator
+from .i18n import t
 
 
 @dataclass
@@ -130,7 +131,7 @@ class VisionEngine:
     def enroll_owner_from_frame(self, frame_img: np.ndarray, replace: bool = False) -> Tuple[bool, str, int]:
         """Extract SFace embedding from the largest face in an IR or RGB frame and store as owner."""
         if self._recognizer is None:
-            return False, "未加载 SFace 模型，无法录入人脸", self.owner_sample_count
+            return False, t("未加载 SFace 模型，无法录入人脸"), self.owner_sample_count
 
         bgr = frame_img if (frame_img.ndim == 3 and frame_img.shape[2] == 3) else cv2.cvtColor(frame_img, cv2.COLOR_GRAY2BGR)
         h, w = bgr.shape[:2]
@@ -139,9 +140,9 @@ class VisionEngine:
             self._detector.setScoreThreshold(0.55)
             _, raw_faces = self._detector.detect(bgr)
             if raw_faces is None or len(raw_faces) == 0:
-                return False, "当前画面未检测到人脸，请正对摄像头", self.owner_sample_count
+                return False, t("当前画面未检测到人脸，请正对摄像头"), self.owner_sample_count
             if len(raw_faces) > 1:
-                return False, "画面中检测到多张人脸，请确保只有您本人在镜头前", self.owner_sample_count
+                return False, t("画面中检测到多张人脸，请确保只有您本人在镜头前"), self.owner_sample_count
 
             row = raw_faces[0]
             aligned = self._recognizer.alignCrop(bgr, row)
@@ -160,7 +161,7 @@ class VisionEngine:
             OWNER_EMB_PATH.parent.mkdir(parents=True, exist_ok=True)
             np.save(str(OWNER_EMB_PATH), self._owner_embeddings)
             cnt = int(self._owner_embeddings.shape[0])
-            return True, f"已录入本人面部特征（共 {cnt} 组样本）", cnt
+            return True, t("已录入本人面部特征（共 {cnt} 组样本）", cnt=cnt), cnt
 
     def _ensure_input_size(self, w: int, h: int) -> None:
         if self._input_size != (w, h):
@@ -381,11 +382,11 @@ class VisionEngine:
             # User-centric direction (raw image +x is user's LEFT!)
             dx = sf.center_x - ref_x
             if dx > max(28.0, w * 0.06):
-                sf.direction = "左侧"
+                sf.direction = t("左侧")
             elif dx < -max(28.0, w * 0.06):
-                sf.direction = "右侧"
+                sf.direction = t("右侧")
             else:
-                sf.direction = "正后方"
+                sf.direction = t("正后方")
             if sf.is_looking:
                 strangers_looking.append(sf)
 

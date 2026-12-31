@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .config import AppConfig
+from .i18n import format_direction, t
 from .notifier import append_event
 from .vision_engine import VisionResult
 
@@ -80,13 +81,13 @@ def enumerate_monitors() -> List[MonitorInfo]:
         h = r[3] - r[1]
         pos_tag = ""
         if n == 3:
-            pos_tag = ["左屏", "中屏", "右屏"][idx]
+            pos_tag = [t("左屏"), t("中屏"), t("右屏")][idx]
         elif n == 2:
-            pos_tag = ["左屏", "右屏"][idx]
+            pos_tag = [t("左屏"), t("右屏")][idx]
         else:
-            pos_tag = "主屏"
-        prim_tag = "（主）" if is_prim else ""
-        label = f"显示器 {idx + 1} · {pos_tag}{prim_tag} ({w}x{h})"
+            pos_tag = t("主屏")
+        prim_tag = t("（主）") if is_prim else ""
+        label = t("显示器 {idx} · {pos}{prim} ({w}x{h})", idx=idx + 1, pos=pos_tag, prim=prim_tag, w=w, h=h)
         out.append(MonitorInfo(index=idx, device=dev, is_primary=is_prim, rect=r, label=label, short_name=pos_tag))
     return out
 
@@ -117,7 +118,7 @@ def execute_presence_action(action: str) -> str:
     try:
         if action == "lock":
             ctypes.windll.user32.LockWorkStation()
-            return "已自动锁定 Windows 屏幕"
+            return t("已自动锁定 Windows 屏幕")
         elif action == "screen_off":
             ctypes.windll.user32.PostMessageW(
                 _HWND_BROADCAST,
@@ -125,10 +126,10 @@ def execute_presence_action(action: str) -> str:
                 _SC_MONITORPOWER,
                 2,
             )
-            return "已自动关闭显示器"
+            return t("已自动关闭显示器")
     except Exception as e:
-        return f"执行离席动作失败：{e}"
-    return "已执行离席调暗"
+        return t("执行离席动作失败：{err}", err=e)
+    return t("已执行离席调暗")
 
 
 @dataclass
@@ -324,10 +325,10 @@ class PrivacyEngine:
             if st.is_snoozed:
                 mins = int(st.snooze_remaining_sec // 60)
                 secs = int(st.snooze_remaining_sec % 60)
-                st.status_title = f"已暂停（剩余 {mins:02d}:{secs:02d}）"
+                st.status_title = t("已暂停（剩余 {mins:02d}:{secs:02d}）", mins=mins, secs=secs)
             else:
-                st.status_title = "安全感知已暂停"
-            st.status_detail = "点击左上角按钮随时恢复"
+                st.status_title = t("安全感知已暂停")
+            st.status_detail = t("点击左上角按钮随时恢复")
             return st
 
         # If workstation is already locked, stay idle and reset away timers
@@ -341,14 +342,14 @@ class PrivacyEngine:
             self._icon_hold_until = 0.0
             self._capture_dwell_start_ts = None
             st.status_color = "gray"
-            st.status_title = "系统已锁屏"
-            st.status_detail = "已释放红外摄像头，支持 Windows Hello"
+            st.status_title = t("系统已锁屏")
+            st.status_detail = t("已释放摄像头，支持 Windows Hello")
             return st
 
         if vision is None:
             st.status_color = "gray"
-            st.status_title = "等待红外摄像头画面..."
-            st.status_detail = "正在初始化 640×480 红外流"
+            st.status_title = t("等待摄像头画面...")
+            st.status_detail = t("正在初始化实时画面流")
             return st
 
         st.user_present = vision.user_present
@@ -464,7 +465,7 @@ class PrivacyEngine:
                     self._alert_was_active = True
                     append_event(
                         "onlooker_alert",
-                        f"检测到屏幕旁侧注视（方位：{self._last_stranger_dir or '后方'}）",
+                        t("检测到屏幕旁侧注视（方位：{dir}）", dir=format_direction(self._last_stranger_dir)),
                     )
                     if cfg.privacy_alert.play_sound:
                         try:
@@ -626,36 +627,36 @@ class PrivacyEngine:
         )
         if st.privacy_alert_active or (guard_armed and stranger_now):
             st.status_color = "red"
-            st.status_title = f"检测到他人注视（{st.stranger_direction or '后方'}）"
-            st.status_detail = f"已持续 {st.stranger_dwell_sec:.1f}s · 画面 {len(vision.faces)} 人"
+            st.status_title = t("检测到他人注视（{dir}）", dir=format_direction(st.stranger_direction))
+            st.status_detail = t("已持续 {sec:.1f}s · 画面 {cnt} 人", sec=st.stranger_dwell_sec, cnt=len(vision.faces))
         elif st.gaze_icon_active and vision.user_present:
             st.status_color = "amber"
-            st.status_title = f"旁侧视线提示（{st.gaze_icon_direction or '后方'}）"
-            st.status_detail = f"在席轻提示 · 画面 {len(vision.faces)} 人"
+            st.status_title = t("旁侧视线提示（{dir}）", dir=format_direction(st.gaze_icon_direction))
+            st.status_detail = t("在席轻提示 · 画面 {cnt} 人", cnt=len(vision.faces))
         elif st.presence_warning_active:
             st.status_color = "amber"
-            st.status_title = f"即将执行离席动作 ({st.presence_countdown_sec:.0f}s)"
-            st.status_detail = "回到屏幕前自动取消"
+            st.status_title = t("即将执行离席动作 ({sec:.0f}s)", sec=st.presence_countdown_sec)
+            st.status_detail = t("回到屏幕前自动取消")
         elif vision.user_present:
             st.status_color = "teal"
             if focused_list:
                 names = [self.monitors[i].short_name for i in focused_list if 0 <= i < len(self.monitors)]
                 mon_name = f" · {'+'.join(names)}" if names else ""
             else:
-                mon_name = " · 未注视屏幕"
-            st.status_title = "安全感知运行中"
+                mon_name = t(" · 未注视屏幕")
+            st.status_title = t("安全感知运行中")
             rel_yaw_disp = vision.primary_yaw_deg - float(cfg.smart_display.center_yaw_deg)
-            st.status_detail = f"已识别本人{mon_name} · Yaw {rel_yaw_disp:+.0f}°"
+            st.status_detail = t("已识别本人{mon} · Yaw {yaw:+.0f}°", mon=mon_name, yaw=rel_yaw_disp)
         else:
             st.status_color = "amber"
-            st.status_title = "离席值守中" if away_watch_active else "未检测到用户"
+            st.status_title = t("离席值守中") if away_watch_active else t("未检测到用户")
             if cfg.presence.enabled:
                 rem = max(0.0, float(cfg.presence.lock_delay_sec) - st.away_elapsed_sec)
                 if self._persistent_dim_active:
-                    st.status_detail = f"已离席 {st.owner_away_sec:.0f}s · 屏幕已调暗"
+                    st.status_detail = t("已离席 {sec:.0f}s · 屏幕已调暗", sec=st.owner_away_sec)
                 else:
-                    st.status_detail = f"已离席 {st.away_elapsed_sec:.0f}s（{rem:.0f}s 后触发）"
+                    st.status_detail = t("已离席 {away:.0f}s（{rem:.0f}s 后触发）", away=st.away_elapsed_sec, rem=rem)
             else:
-                st.status_detail = f"已离席 {st.owner_away_sec:.0f}s · 红外感知待命中"
+                st.status_detail = t("已离席 {sec:.0f}s · 视觉感知待命中", sec=st.owner_away_sec)
 
         return st

@@ -99,4 +99,4 @@ jobs:
             ---
 
             - 📖 Documentation: [English README](https://github.com/Bruuuuuuce/OpenGlance/blob/main/README.md) · [简体中文说明](https://github.com/Bruuuuuuce/OpenGlance/blob/main/README.zh-CN.md) · [Changelog](https://github.com/Bruuuuuuce/OpenGlance/blob/main/CHANGELOG.md)
-            - 🌐 UI Language Note: The desktop interface in `v1.0.0` is in Simplified Chinese (`简体中文`); full English UI localization (`i18n`) is planned for `v1.1`.
+            - 🌐 Languages: Built-in **English**, **简体中文**, and **繁體中文** (auto-detects Windows language, live zero-restart switching, extensible via `locales/*.json`).

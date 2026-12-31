@@ -15,6 +15,7 @@ except Exception:  # pragma: no cover - non-Windows fallback
 
 from . import __app_name__, __version__
 from .config import APP_DIR, CRASH_LOG_PATH, DATA_DIR, MODELS_DIR
+from .i18n import t
 
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE_NAME = "OpenGlance"
@@ -57,20 +58,20 @@ def is_autostart_enabled() -> bool:
 def set_autostart(enabled: bool) -> Tuple[bool, str]:
     """Enable or disable per-user Windows login autostart (no UAC required)."""
     if winreg is None:
-        return False, "当前系统不支持 Windows 注册表自启动"
+        return False, t("当前系统不支持 Windows 注册表自启动")
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
                 cmd = get_autostart_command()
                 winreg.SetValueEx(key, AUTOSTART_VALUE_NAME, 0, winreg.REG_SZ, cmd)
-                return True, "已开启开机自启动（登录后自动静默运行于托盘）"
+                return True, t("已开启开机自启动（登录后自动静默运行于托盘）")
             try:
                 winreg.DeleteValue(key, AUTOSTART_VALUE_NAME)
             except FileNotFoundError:
                 pass
-            return True, "已关闭开机自启动"
+            return True, t("已关闭开机自启动")
     except Exception as e:
-        return False, f"更新开机自启动失败：{e}"
+        return False, t("更新开机自启动失败：{err}", err=e)
 
 
 def open_camera_privacy_settings() -> bool:

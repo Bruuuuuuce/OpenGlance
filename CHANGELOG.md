@@ -4,6 +4,15 @@ All notable changes to **OpenGlance** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-31
+
+### Added
+- **Multi-Language Desktop UI (`简体中文` / `繁體中文` / `English`)**:
+  - Automatic Windows system UI language detection (`GetUserDefaultUILanguage`) on first launch (`language: "auto"`).
+  - **Live zero-restart language switching** from both the sidebar quick-toggle button and **System & Startup → Display Language**, automatically refreshing the window, tray menu, monitor labels, overlays, and native OS UI font (`Segoe UI` / `Microsoft JhengHei UI` / `Microsoft YaHei UI`).
+  - **Community-extensible JSON locales (`locales/*.json`)**: Drop any new `<locale>.json` into `locales/` to add new languages without recompiling; backed by an automated AST unit test verifying 100% key coverage and format placeholder parity across all bundled locales.
+- **Portable Bundle Locale Support**: `scripts/build_portable.ps1` now bundles `locales/*.json` directly inside `OpenGlance-vX.Y.Z-win64.zip`.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added

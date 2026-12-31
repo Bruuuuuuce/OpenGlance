@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .config import AppConfig
+from .i18n import t
 from .notifier import append_event, send_feishu_unified, send_generic_webhook
 
 
@@ -32,29 +33,29 @@ class PadBatteryStatus:
 
     def short_label(self, low_threshold: int = 20) -> str:
         if not self.checked_at:
-            return "平板电量：检测中..."
+            return t("外置设备电量：检测中...")
         if not self.online or self.level < 0:
-            return "平板电量：离线"
+            return t("外置设备电量：离线")
         if self.charging:
-            return f"平板电量：{self.level}% · 充电中"
+            return t("外置设备电量：{lvl}% · 充电中", lvl=self.level)
         if self.level <= low_threshold:
-            return f"平板电量：{self.level}% · 低电量"
-        return f"平板电量：{self.level}% · {self.status_text}"
+            return t("外置设备电量：{lvl}% · 低电量", lvl=self.level)
+        return t("外置设备电量：{lvl}% · {st}", lvl=self.level, st=t(self.status_text))
 
     def detail_text(self) -> str:
         if not self.checked_at:
-            return "尚未检测平板电量，点击「立即检测」或等待周期巡检。"
+            return t("尚未检测外置设备电量，点击「立即检测」或等待周期巡检。")
         if not self.online or self.level < 0:
-            err = f"（{self.error}）" if self.error else ""
-            return f"平板离线 · {self.pad_ip}:5555 {err} · 更新于 {self.checked_at}"
-        parts = [f"当前电量 {self.level}%", self.status_text]
+            err = f"（{t(self.error)}）" if self.error else ""
+            return t("设备离线 · {ip}:5555 {err} · 更新于 {at}", ip=self.pad_ip, err=err, at=self.checked_at)
+        parts = [t("当前电量 {lvl}%", lvl=self.level), t(self.status_text)]
         if self.charging and self.power_source and self.power_source != "未充电":
-            parts[-1] = f"{self.status_text}（{self.power_source}）"
+            parts[-1] = f"{t(self.status_text)}（{t(self.power_source)}）"
         if self.temperature_c is not None:
             parts.append(f"{self.temperature_c:.1f}°C")
         if self.voltage_mv > 0:
             parts.append(f"{self.voltage_mv / 1000.0:.2f}V")
-        parts.append(f"更新于 {self.checked_at}")
+        parts.append(t("更新于 {at}", at=self.checked_at))
         return " · ".join(parts)
 
 

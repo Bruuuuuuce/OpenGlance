@@ -6,7 +6,7 @@
 
 [![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#安装与使用)
 [![Cameras](https://img.shields.io/badge/cameras-Windows%20Hello%20IR%20%7C%20RGB%20%7C%20Virtual-14B8A6)](#摄像头兼容矩阵)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#从源码运行或自行打包)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#方式二从源码运行或自行打包)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
 ---

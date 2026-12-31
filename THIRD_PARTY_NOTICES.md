@@ -1,6 +1,6 @@
 # Third-Party Notices & Model Licenses
 
-OpenGlance relies on the following open-source libraries and pretrained models (downloaded separately via `scripts/download_models.py` and not bundled in this Git repository):
+OpenGlance relies on the following open-source libraries, packaging tools, and pretrained models (models are fetched via `scripts/download_models.py` for source installations and pre-bundled in standalone portable Release packages):
 
 | Component | Source | License |
 | --- | --- | --- |
@@ -14,5 +14,6 @@ OpenGlance relies on the following open-source libraries and pretrained models (
 | **ONNX Runtime** | Microsoft | MIT License |
 | **NumPy** | NumPy Developers | BSD-3-Clause |
 | **Requests** | Python Software Foundation / Requests | Apache License 2.0 |
+| **PyInstaller** (Release packaging only) | PyInstaller Development Team | GPL-2.0 with Bootloader Exception |
 
 > **Disclaimer:** OpenGlance is an independent open-source project and is not affiliated with, endorsed by, or derived from Mirametrix, Dell, Lenovo, or Microsoft. All trademarks belong to their respective owners.

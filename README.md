@@ -4,9 +4,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-[![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#system-requirements)
+[![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#installation)
 [![Cameras](https://img.shields.io/badge/cameras-Windows%20Hello%20IR%20%7C%20RGB%20%7C%20Virtual-14B8A6)](#camera-compatibility)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#run-or-build-from-source)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#option-2-run-or-build-from-source)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
 
 ---

@@ -74,6 +74,10 @@ jobs:
             SHA256SUMS.txt
           retention-days: 14
 
+      - name: Generate release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python scripts/extract_release_notes.py "${{ github.ref_name }}" -o release_notes.md
+
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -83,22 +87,4 @@ jobs:
             SHA256SUMS.txt
             native/IrCapture.exe
           generate_release_notes: true
-          body: |
-            ## OpenGlance ${{ github.ref_name }}
-
-            **Ultra-low-CPU (`< 1.5%`) spatial awareness, 3D head-pose Smart Display, and screen protection for Windows 10 & 11 — supporting Windows Hello IR cameras, standard RGB/USB webcams, and virtual cameras.**
-
-            ### Quick Start (No Python Required)
-            1. Download **`OpenGlance-${{ github.ref_name }}-win64.zip`** below and extract it to any folder.
-            2. Double-click **`OpenGlance.exe`** — the Python runtime, native WinRT camera bridge (`IrCapture.exe`), and all 4 SHA-256 verified ONNX models are pre-bundled.
-            3. **Windows SmartScreen Note:** Because this open-source release is community-built without a paid EV code-signing certificate, Windows may show a SmartScreen warning on first launch. Click **More info → Run anyway**, verify `SHA256SUMS.txt`, or inspect/build directly from source.
-
-            ### 快速上手（便携绿色版，无需安装 Python）
-            1. 下载下方 **`OpenGlance-${{ github.ref_name }}-win64.zip`** 并解压到任意文件夹。
-            2. 双击 **`OpenGlance.exe`** 即可运行（已内置全部运行环境、原生 `IrCapture.exe` 与 4 个经 SHA-256 校验的开源 ONNX 模型）。
-            3. **SmartScreen 提示说明**：个人开源版本未购买商业代码签名证书，首次运行若弹出蓝框提示，请核对 `SHA256SUMS.txt` 后点击「**更多信息 → 仍要运行**」，也可直接通过源码自行构建。
-
-            ---
-
-            - 📖 Documentation: [English README](https://github.com/Bruuuuuuce/OpenGlance/blob/main/README.md) · [简体中文说明](https://github.com/Bruuuuuuce/OpenGlance/blob/main/README.zh-CN.md) · [Changelog](https://github.com/Bruuuuuuce/OpenGlance/blob/main/CHANGELOG.md)
-            - 🌐 Languages: Built-in **English**, **简体中文**, and **繁體中文** (auto-detects Windows language, live zero-restart switching, extensible via `locales/*.json`).
+          body_path: release_notes.md

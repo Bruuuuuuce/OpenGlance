@@ -480,6 +480,17 @@ class TestTypography(unittest.TestCase):
             finally:
                 reset_font_cache_for_tests()
 
+    def test_release_notes_extractor_matches_current_version(self) -> None:
+        from openglance import __version__
+        from scripts.extract_release_notes import build_release_body, extract_changelog_section
+
+        changelog = (APP_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
+        sec = extract_changelog_section(changelog, __version__)
+        self.assertTrue(sec, f"CHANGELOG.md missing section for current version {__version__}")
+        body = build_release_body(f"v{__version__}")
+        self.assertIn(f"OpenGlance v{__version__}", body)
+        self.assertIn("What's New / 更新说明", body)
+
 
 class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
     def tearDown(self) -> None:

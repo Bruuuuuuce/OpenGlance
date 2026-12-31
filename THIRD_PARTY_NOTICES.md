@@ -14,6 +14,7 @@ OpenGlance relies on the following open-source libraries, packaging tools, and p
 | **ONNX Runtime** | Microsoft | MIT License |
 | **NumPy** | NumPy Developers | BSD-3-Clause |
 | **Requests** | Python Software Foundation / Requests | Apache License 2.0 |
+| **Inter Variable Font (`Inter-VF.ttf`)** | [rsms/inter](https://github.com/rsms/inter) / [google/fonts](https://github.com/google/fonts) | SIL Open Font License 1.1 |
 | **PyInstaller** (Release packaging only) | PyInstaller Development Team | GPL-2.0 with Bootloader Exception |
 
 > **Disclaimer:** OpenGlance is an independent open-source project and is not affiliated with, endorsed by, or derived from Mirametrix, Dell, Lenovo, or Microsoft. All trademarks belong to their respective owners.

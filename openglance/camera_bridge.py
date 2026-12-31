@@ -116,7 +116,7 @@ class IrCameraBridge:
         self._latest_lock = threading.Lock()
         self._running = False
         self._clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
-        self._status_text = "未启动"
+        self._status_text = ""
         self._active_is_color = False
         self._active_torch_supported = False
 
@@ -126,7 +126,7 @@ class IrCameraBridge:
 
     @property
     def status_text(self) -> str:
-        return self._status_text
+        return self._status_text or t("未启动")
 
     @property
     def source_mode(self) -> str:

@@ -4,6 +4,24 @@ All notable changes to **OpenGlance** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+- **Chromium/macOS-Grade FreeType Grayscale Typography Engine (`openglance/fonts.py`)**:
+  - Activates Qt6's FreeType font backend (`windows:fontengine=freetype`) before GUI initialization with `PreferNoHinting` + grayscale anti-aliasing (`NoSubpixelAntialias`), eliminating Win32 GDI jaggedness, ClearType color fringing, and uneven character spacing across both standard 1080p (`100%`) and fractional HiDPI (`125%` / `150%` / `175%` / `200%`) monitors.
+  - **Per-Locale Typography Profiles (`en_US` / `zh_CN` / `zh_TW`)**:
+    - **English (`en_US`)**: Bundles the lightweight open-source SIL OFL 1.1 **`Inter`** variable font (`Inter-VF.ttf`, ~0.44 MB compressed; fetched via `scripts/download_fonts.py` and pre-bundled in portable Releases) with true `400 / 500 / 600 / 700` weight hierarchy and graceful fallback to `Segoe UI Variable Text` / `Segoe UI`.
+    - **Simplified Chinese (`zh_CN`) & Traditional Chinese (`zh_TW`)**: Preloads Windows static Regular + Bold TTC font pairs (`msyh.ttc` / `msyhbd.ttc` and `msjh.ttc` / `msjhbd.ttc`) once at startup so `Microsoft YaHei` and `Microsoft JhengHei` render authentic Bold (`700`) headings, buttons, and active nav tabs under FreeType, with zero fallback-cache drift across repeated live language switching.
+- **Typography & UI Polish Regression Guards**: Added unit tests verifying distinct per-locale primary font families (preventing Qt6 FreeType fallback cross-contamination), graceful missing-font fallback, fractional point-size preservation, and an automated check blocking unescaped `&` mnemonics on any `QPushButton` across all locales.
+
+### Fixed
+- **Zero-Drift Live Language Switching**: Eliminated font/hinting drift when cycling `zh_CN → zh_TW → en_US → zh_CN` by pre-registering fonts upfront, keeping distinct primary font families per locale, and syncing `MainWindow.setFont()` on both initialization and live locale switches.
+- **UI & i18n Polish**:
+  - Translated the camera standby status (`未启动` / `未啟動` / `Standby`) dynamically on language switch.
+  - Widened `ModernComboBox` minimum width (`206 → 236 px`) so English options like `Away Only (Recommended)` display without truncation.
+  - Escaped literal `&` characters across all localized `QPushButton` labels (fixing `_Alert` / `_Enroll` mnemonic underlines in English).
+  - Unified sidebar status label sizes to HiDPI `pt` units and improved dark/light muted text contrast (`#93A3B8` / `#526074`).
+
 ## [1.1.1] - 2026-12-31
 
 ### Fixed

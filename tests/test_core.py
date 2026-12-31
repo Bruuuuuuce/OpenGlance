@@ -435,6 +435,52 @@ class TestInternationalization(unittest.TestCase):
         self.assertEqual(violations, [], f"i18n name shadowing detected: {violations}")
 
 
+class TestTypography(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_language("zh_CN")
+
+    def test_per_locale_font_stacks_hinting_and_fallback(self) -> None:
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtGui, QtWidgets
+        from openglance.fonts import get_locale_typography, make_ui_font, reset_font_cache_for_tests
+
+        _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+        # 1. Verify active stacks across en_US, zh_TW, zh_CN
+        en = get_locale_typography("en_US")
+        tw = get_locale_typography("zh_TW")
+        cn = get_locale_typography("zh_CN")
+
+        self.assertNotIn("Microsoft YaHei", tw.ui_families)
+        self.assertNotIn("Microsoft YaHei UI", tw.ui_families)
+        self.assertNotIn("Microsoft YaHei", tw.mono_families)
+        self.assertNotIn("Microsoft YaHei UI", tw.mono_families)
+        self.assertTrue(any(f in en.ui_families[:3] for f in ("Inter", "Segoe UI Variable Text", "Segoe UI")))
+        self.assertEqual(cn.ui_families[0], "Microsoft YaHei")
+        self.assertEqual(tw.ui_families[0], "Microsoft JhengHei")
+        # Each locale must keep a distinct primary font family so Qt6 FreeType fallback cache never drifts
+        self.assertEqual(len({en.ui_families[0], cn.ui_families[0], tw.ui_families[0]}), 3)
+
+        # 2. Verify fractional pt preservation and FreeType/DirectWrite-friendly grayscale hinting
+        f = make_ui_font(8.5, 500, lang="en_US")
+        self.assertAlmostEqual(f.pointSizeF(), 8.5, places=2)
+        self.assertEqual(f.hintingPreference(), QtGui.QFont.HintingPreference.PreferNoHinting)
+        self.assertTrue(bool(f.styleStrategy() & QtGui.QFont.StyleStrategy.NoSubpixelAntialias))
+        self.assertEqual(f.weight(), QtGui.QFont.Weight.Medium)
+
+        # 3. Verify graceful fallback when bundled fonts directory is empty (e.g. CI or fresh git clone)
+        with tempfile.TemporaryDirectory() as empty_dir:
+            reset_font_cache_for_tests()
+            try:
+                tw_fb = get_locale_typography("zh_TW", fonts_dir=Path(empty_dir))
+                en_fb = get_locale_typography("en_US", fonts_dir=Path(empty_dir))
+                self.assertIn("Microsoft JhengHei UI", tw_fb.ui_families)
+                self.assertIn("Segoe UI", en_fb.ui_families)
+            finally:
+                reset_font_cache_for_tests()
+
+
 class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
     def tearDown(self) -> None:
         set_language("zh_CN")
@@ -523,6 +569,10 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
                     w._apply_theme(force=True)
                     for lang in ("zh_CN", "zh_TW", "en_US"):
                         w._apply_language_change(lang)
+                        for btn in w.findChildren(QtWidgets.QPushButton):
+                            # Every literal '&' on a QPushButton must be escaped as '&&' to avoid Qt mnemonic underlines
+                            stripped = btn.text().replace("&&", "")
+                            self.assertNotIn("&", stripped, f"Unescaped '&' in QPushButton ({lang}): {btn.text()!r}")
                         w._on_camera_status_ui("640x480 · 10-bit IR", True)
                         w._on_vision_ui(frame, vis)
                         w._on_state_tick()

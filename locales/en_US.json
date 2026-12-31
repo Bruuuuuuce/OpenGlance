@@ -272,6 +272,7 @@
   "未打开 {label}，重连中...": "Cannot open {label}, reconnecting...",
   "未找到 adb.exe": "adb.exe not found",
   "未找到人脸识别模型文件": "Face recognition model (SFace) not found",
+  "未启动": "Standby",
   "未检测到 WinRT 镜头，自动尝试通用/虚拟摄像头...": "No WinRT camera found, trying DirectShow / virtual camera...",
   "未检测到人脸": "No face detected",
   "未检测到可用的本机彩色 RGB 摄像头（如需使用虚拟镜头，请手动选择 DirectShow 设备）": "No local WinRT Color RGB camera found (select a DirectShow slot for virtual cameras)",

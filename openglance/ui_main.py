@@ -22,12 +22,12 @@ from .config import (
     load_config,
     save_config,
 )
+from .fonts import make_ui_font
 from .i18n import (
     available_locales,
     get_effective_language,
     set_language,
     t,
-    ui_font_family,
 )
 from .startup import (
     is_autostart_enabled,
@@ -227,6 +227,11 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.cfg: AppConfig = load_config()
         set_language(self.cfg.language)
+        base_font = make_ui_font(10.0, 400)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.setFont(base_font)
+        self.setFont(base_font)
         self.monitors: List[MonitorInfo] = enumerate_monitors()
         self.vision_engine = VisionEngine()
         self.privacy_engine = PrivacyEngine(self.monitors)
@@ -398,13 +403,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cfg.language = new_lang
         save_config(self.cfg)
         set_language(new_lang)
+        base_font = make_ui_font(10.0, 400)
         app = QtWidgets.QApplication.instance()
         if app is not None:
-            font = QtGui.QFont(ui_font_family(), 10)
-            font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
-            font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
-            app.setFont(font)
-
+            app.setFont(base_font)
+        self.setFont(base_font)
         prev_page = self.pages.currentIndex() if hasattr(self, "pages") else 0
         prev_cam_txt = self.lbl_cam_status.text() if hasattr(self, "lbl_cam_status") else ""
         self.monitors = enumerate_monitors()
@@ -422,7 +425,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _apply_cam_status_color(self) -> None:
         col = self._theme.accent if self._cam_ok else self._theme.amber
-        self.lbl_cam_status.setStyleSheet(f"font-size: 12px; color: {col}; font-weight: 600;")
+        self.lbl_cam_status.setStyleSheet(f"font-size: 9pt; color: {col}; font-weight: 700;")
 
     def _apply_pad_battery_ui(self) -> None:
         st = self._latest_pad_battery
@@ -441,8 +444,8 @@ class MainWindow(QtWidgets.QMainWindow):
             col = self._theme.amber
         else:
             col = self._theme.accent
-        self.lbl_pad_battery.setStyleSheet(f"font-size: 12px; color: {col}; font-weight: 600;")
-        self.lbl_pad_bat_detail.setStyleSheet(f"font-size: 9.5pt; color: {col}; font-weight: 600;")
+        self.lbl_pad_battery.setStyleSheet(f"font-size: 9pt; color: {col}; font-weight: 700;")
+        self.lbl_pad_bat_detail.setStyleSheet(f"font-size: 9.5pt; color: {col}; font-weight: 700;")
 
     def _build_ui(self) -> None:
         root = QtWidgets.QWidget()
@@ -852,7 +855,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lt.addWidget(row_widget(t("触发时播放提示音"), self.sw_cap_sound))
 
         h_sim = QtWidgets.QHBoxLayout()
-        btn_sim_cap = QtWidgets.QPushButton(t("模拟完整记录与通知流程"))
+        btn_sim_cap = QtWidgets.QPushButton(t("模拟完整记录与通知流程").replace("&", "&&"))
         btn_sim_cap.setObjectName("PrimaryBtn")
         btn_sim_cap.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_sim_cap.clicked.connect(self._simulate_full_capture)
@@ -1207,7 +1210,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lown.addWidget(self.lbl_owner_status)
 
         h_own = QtWidgets.QHBoxLayout()
-        btn_enroll = QtWidgets.QPushButton(t("采集当前人脸加入特征库"))
+        btn_enroll = QtWidgets.QPushButton(t("采集当前人脸加入特征库").replace("&", "&&"))
         btn_enroll.setObjectName("PrimaryBtn")
         btn_enroll.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_enroll.clicked.connect(self._enroll_owner)
@@ -1333,7 +1336,7 @@ class MainWindow(QtWidgets.QMainWindow):
         lsys.addWidget(row_widget(t("关闭主窗口时最小化到托盘"), self.sw_close_tray, t("关闭后保持后台感知，右键托盘可彻底退出")))
 
         h_sys_btns = QtWidgets.QHBoxLayout()
-        btn_open_data = QtWidgets.QPushButton(t("打开配置与日志目录"))
+        btn_open_data = QtWidgets.QPushButton(t("打开配置与日志目录").replace("&", "&&"))
         btn_open_data.setObjectName("SecondaryBtn")
         btn_open_data.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_data.clicked.connect(lambda: open_folder(DATA_DIR))
@@ -1372,7 +1375,7 @@ class MainWindow(QtWidgets.QMainWindow):
         btn_open_dir.setObjectName("PrimaryBtn")
         btn_open_dir.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_dir.clicked.connect(self._open_captures_dir)
-        btn_open_data_ev = QtWidgets.QPushButton(t("打开配置/日志目录"))
+        btn_open_data_ev = QtWidgets.QPushButton(t("打开配置/日志目录").replace("&", "&&"))
         btn_open_data_ev.setObjectName("SecondaryBtn")
         btn_open_data_ev.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_data_ev.clicked.connect(lambda: open_folder(DATA_DIR))

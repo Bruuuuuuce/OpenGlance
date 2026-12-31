@@ -9,6 +9,12 @@ models/*.onnx
 models/*.ort
 !models/.gitkeep
 
+# Optional bundled OFL variable fonts (fetched via scripts/download_fonts.py & pre-bundled in Releases)
+assets/fonts/*.ttf
+assets/fonts/*.otf
+assets/fonts/*.part
+!assets/fonts/.gitkeep
+
 # Compiled native binaries (built via scripts/build_native.ps1 or GitHub Releases)
 native/*.exe
 native/*.pdb

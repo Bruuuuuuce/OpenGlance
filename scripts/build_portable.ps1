@@ -25,9 +25,11 @@ try {
     & powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\build_native.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Native build failed (exit $LASTEXITCODE)" }
 
-    Write-Host "[OpenGlance] Step 2/5: Verifying ONNX models ..."
+    Write-Host "[OpenGlance] Step 2/5: Verifying ONNX models & OFL UI fonts ..."
     python scripts\download_models.py
     if ($LASTEXITCODE -ne 0) { throw "Model verification/download failed (exit $LASTEXITCODE)" }
+    python scripts\download_fonts.py
+    if ($LASTEXITCODE -ne 0) { throw "Font verification/download failed (exit $LASTEXITCODE)" }
 
     Write-Host "[OpenGlance] Step 3/5: Freezing OpenGlance.exe with PyInstaller ..."
     python -m PyInstaller --noconfirm --clean packaging\OpenGlance.spec
@@ -38,13 +40,19 @@ try {
         throw "Frozen OpenGlance.exe not found at $bundle"
     }
 
-    Write-Host "[OpenGlance] Step 4/5: Staging portable runtime assets & models ..."
-    foreach ($sub in @("native", "models", "assets", "locales", "data", "captures", "scripts")) {
+    Write-Host "[OpenGlance] Step 4/5: Staging portable runtime assets, fonts & models ..."
+    foreach ($sub in @("native", "models", "assets", "assets\fonts", "locales", "data", "captures", "scripts")) {
         New-Item -ItemType Directory -Path (Join-Path $bundle $sub) -Force | Out-Null
     }
     Copy-Item -Path (Join-Path $root "native\IrCapture.exe"), (Join-Path $root "native\IrCapture.cs") -Destination (Join-Path $bundle "native") -Force
     Copy-Item -Path (Join-Path $root "models\*.onnx") -Destination (Join-Path $bundle "models") -Force
     Copy-Item -Path (Join-Path $root "assets\app_icon.ico") -Destination (Join-Path $bundle "assets") -Force
+    if (Test-Path (Join-Path $root "assets\fonts")) {
+        $fontFiles = Get-ChildItem -Path (Join-Path $root "assets\fonts") -Include "*.ttf","*.otf","OFL-*.txt" -File -ErrorAction SilentlyContinue
+        foreach ($ff in $fontFiles) {
+            Copy-Item -Path $ff.FullName -Destination (Join-Path $bundle "assets\fonts") -Force
+        }
+    }
     if (Test-Path (Join-Path $root "locales")) {
         Copy-Item -Path (Join-Path $root "locales\*.json") -Destination (Join-Path $bundle "locales") -Force
     }

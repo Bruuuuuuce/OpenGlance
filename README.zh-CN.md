@@ -87,8 +87,9 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 3. 下载并校验 4 个开源 ONNX 模型（约 50 MB，自动 SHA-256 校验并内置国内镜像回退）
+# 3. 下载并校验 4 个开源 ONNX 模型（约 50 MB）及可选 Inter 开源界面字体（约 0.8 MB，均含 SHA-256 校验与镜像回退）
 python scripts/download_models.py
+python scripts/download_fonts.py
 
 # 4. 编译原生 WinRT 采集组件（约 2 秒）
 powershell -ExecutionPolicy Bypass -File scripts/build_native.ps1
@@ -101,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_native.ps1
 
 ```powershell
 pip install pyinstaller>=6.10.0
-powershell -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -Version v1.0.0
+powershell -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -Version v1.2.0
 ```
 
 > **全局快捷键**：`Ctrl+Alt+B` 临时解除全屏模糊 10 秒 · `Ctrl+Alt+P` 暂停/恢复安全感知。

@@ -9,7 +9,8 @@ from typing import Dict, List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .config import AppConfig
-from .i18n import t, ui_font_family
+from .fonts import make_ui_font
+from .i18n import t
 from .privacy_engine import MonitorInfo, MonitorOverlayCommand, PrivacyTickState
 from .theme import resolve_theme
 
@@ -180,6 +181,7 @@ class MonitorEffectOverlay(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
         if self._mode == "dim":
             alpha = max(10, min(240, int(round(255 * (self._dim_percent / 100.0)))))
             p.fillRect(self.rect(), QtGui.QColor(6, 9, 14, alpha))
@@ -188,8 +190,7 @@ class MonitorEffectOverlay(QtWidgets.QWidget):
             p.fillRect(self.rect(), QtGui.QColor(14, 18, 26, alpha_tint))
             if self._reason in ("Screen Shield", "Privacy Guard"):
                 p.setPen(QtGui.QColor(255, 255, 255, 205))
-                f = QtGui.QFont(ui_font_family(), 16, QtGui.QFont.Weight.DemiBold)
-                p.setFont(f)
+                p.setFont(make_ui_font(16.0, 700))
                 p.drawText(
                     self.rect(),
                     QtCore.Qt.AlignmentFlag.AlignCenter,
@@ -263,7 +264,7 @@ class WatermarkOverlay(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
         alpha = int(round(255 * (self._opacity / 100.0)))
         p.setPen(QtGui.QColor(220, 230, 240, alpha))
-        font = QtGui.QFont(ui_font_family(), self._font_size, QtGui.QFont.Weight.DemiBold)
+        font = make_ui_font(float(self._font_size), 700)
         p.setFont(font)
 
         fm = QtGui.QFontMetrics(font)
@@ -535,7 +536,7 @@ class PresenceWarningOverlay(QtWidgets.QWidget):
         p.setPen(QtGui.QPen(QtGui.QColor(20, 184, 166, 220), 1.4))
         p.drawRoundedRect(rect, 12, 12)
         p.setPen(QtGui.QColor(241, 245, 249))
-        p.setFont(QtGui.QFont(ui_font_family(), 10, QtGui.QFont.Weight.DemiBold))
+        p.setFont(make_ui_font(10.0, 700))
         p.drawText(
             rect,
             QtCore.Qt.AlignmentFlag.AlignCenter,

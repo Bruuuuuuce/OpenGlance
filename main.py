@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import threading
+
+# Activate Qt6's FreeType font engine BEFORE importing PySide6 so Windows renders
+# Inter + Microsoft YaHei UI / JhengHei UI with Chromium/macOS-grade smooth grayscale
+# anti-aliasing and uniform subpixel character spacing across 100%..200% DPI scaling.
+if sys.platform == "win32" and "--self-check" not in sys.argv:
+    os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from openglance import __app_name__, __version__
-from openglance.config import APP_DIR, CRASH_LOG_PATH, MODELS_DIR, NATIVE_EXE, ensure_dirs, load_config
-from openglance.i18n import set_language, t, ui_font_family
+from openglance.config import APP_DIR, CRASH_LOG_PATH, FONTS_DIR, MODELS_DIR, NATIVE_EXE, ensure_dirs, load_config
+from openglance.fonts import make_ui_font
+from openglance.i18n import set_language, t
 from openglance.startup import check_required_models, is_frozen, log_crash
 from openglance.theme import build_brand_icon, build_palette, ensure_app_ico, resolve_theme
 from openglance.ui_main import MainWindow
@@ -90,7 +98,9 @@ def run_self_check() -> int:
         _emit(f"[self-check] cv2={cv2.__version__} numpy={np.__version__} ort={ort.__version__} requests={requests.__version__}")
         _emit(f"[self-check] monitors={len(mons)} native_exe={NATIVE_EXE} exists={NATIVE_EXE.is_file()}")
         missing = check_required_models()
+        bundled_fonts = sorted(p.name for p in FONTS_DIR.glob("*.ttf")) if FONTS_DIR.is_dir() else []
         _emit(f"[self-check] models_dir={MODELS_DIR} missing_required={missing}")
+        _emit(f"[self-check] fonts_dir={FONTS_DIR} bundled_fonts={bundled_fonts}")
         if not NATIVE_EXE.is_file():
             _emit("[self-check] ERROR: native/IrCapture.exe missing!", err=True)
             return 2
@@ -136,10 +146,7 @@ def main() -> int:
 
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
-    font = QtGui.QFont(ui_font_family(), 10)
-    font.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
-    font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
-    app.setFont(font)
+    app.setFont(make_ui_font(10.0, 400))
 
     app.setPalette(build_palette(resolve_theme(cfg.theme)))
     app.setQuitOnLastWindowClosed(False)

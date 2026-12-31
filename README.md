@@ -87,8 +87,9 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 3. Download and verify pretrained ONNX models (~50 MB total, SHA-256 checked, with mirror fallback)
+# 3. Download and verify pretrained ONNX models (~50 MB) and optional Inter UI font (~0.8 MB)
 python scripts/download_models.py
+python scripts/download_fonts.py
 
 # 4. Compile the native WinRT camera capture bridge (~2 seconds)
 powershell -ExecutionPolicy Bypass -File scripts/build_native.ps1
@@ -101,7 +102,7 @@ To build your own standalone portable ZIP locally:
 
 ```powershell
 pip install pyinstaller>=6.10.0
-powershell -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -Version v1.0.0
+powershell -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -Version v1.2.0
 ```
 
 > **Global Hotkeys:** `Ctrl+Alt+B` temporarily dismisses Screen Shield for 10s · `Ctrl+Alt+P` pauses or resumes sensing.
@@ -176,7 +177,8 @@ OpenGlance auto-discovers JSON locale files in [`locales/`](locales/). To contri
 
 - [x] `v1.0.0`: Multi-camera support (Windows Hello IR + RGB/USB + Virtual), 3D head-pose Smart Display, zero-conflict Passkey handoff, zero-external-hardware RGB burst capture, Windows autostart, standalone portable Release bundle.
 - [x] `v1.1.0`: Runtime multi-language UI (`English` / `简体中文` / `繁體中文`) with automatic OS language detection, zero-restart switching, and extensible JSON locale packs (`locales/*.json`).
-- [ ] `v1.2.0`: MSIX / Winget distribution option, additional built-in notification channels (Telegram / Discord / Bark), and optional cross-platform desktop exploration.
+- [x] `v1.2.0`: FreeType grayscale typography engine with per-locale font stacks (`Inter` + native static CJK Regular/Bold TTCs), crisp 100%–200% fractional HiDPI text rendering, and zero-drift live language switching.
+- [ ] `v1.3.0`: MSIX / Winget distribution option, additional built-in notification channels (Telegram / Discord / Bark), and optional cross-platform desktop exploration.
 
 ---
 

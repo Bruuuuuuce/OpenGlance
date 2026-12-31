@@ -11,7 +11,8 @@ from typing import List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .config import APP_DIR
-from .i18n import tr, ui_font_family
+from .fonts import get_locale_typography, make_ui_font
+from .i18n import tr
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ DARK_THEME = ThemeTokens(
     btn_hover="#243044",
     text="#F1F5F9",
     text_sub="#CBD5E1",
-    text_muted="#8A99B0",
+    text_muted="#93A3B8",
     accent="#14B8A6",
     accent_hover="#0D9488",
     accent_soft="#122B2C",
@@ -78,7 +79,7 @@ LIGHT_THEME = ThemeTokens(
     btn_hover="#E2E8F0",
     text="#0F172A",
     text_sub="#334155",
-    text_muted="#64748B",
+    text_muted="#526074",
     accent="#0D9488",
     accent_hover="#0F766E",
     accent_soft="#F0FDFA",
@@ -149,16 +150,19 @@ def build_palette(t: ThemeTokens) -> QtGui.QPalette:
 
 
 def build_stylesheet(t: ThemeTokens) -> str:
+    typo = get_locale_typography()
     conflict_bg = "#2A1F0B" if t.is_dark else "#FEF3C7"
     conflict_fg = "#FCD34D" if t.is_dark else "#92400E"
     conflict_bd = "#92400E" if t.is_dark else "#F59E0B"
     scroll_hd = "#334155" if t.is_dark else "#CBD5E1"
     scroll_hv = "#475569" if t.is_dark else "#94A3B8"
     return f"""
+        QMainWindow, QWidget, QLabel, QPushButton, QLineEdit, QComboBox, QListWidget, QMenu, QToolButton {{
+            font-family: {typo.css_ui_family};
+        }}
         QMainWindow, QWidget#Root, QWidget#RightWrap, QWidget#ScrollInner, QWidget#ScrollViewport, QStackedWidget {{
             background-color: {t.bg};
             color: {t.text};
-            font-family: "{ui_font_family()}", "Microsoft YaHei UI", "Segoe UI";
         }}
         QScrollArea {{
             background-color: {t.bg};
@@ -173,8 +177,8 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border: 1px solid {t.input_border};
             border-radius: 9px;
             padding: 8px 12px;
-            font-size: 10pt;
-            font-weight: 600;
+            font-size: {typo.base_pt}pt;
+            font-weight: {typo.emphasis_weight};
             color: {t.text};
         }}
         QPushButton#MasterBtn:hover {{
@@ -187,9 +191,9 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border: 1px solid transparent;
             border-radius: 9px;
             padding: 10px 14px;
-            font-size: 10pt;
+            font-size: {typo.nav_pt}pt;
             color: {t.text_sub};
-            font-weight: 500;
+            font-weight: {typo.nav_weight};
         }}
         QPushButton#NavBtn:hover {{
             background-color: {t.btn_bg};
@@ -199,7 +203,7 @@ def build_stylesheet(t: ThemeTokens) -> str:
             background-color: {t.accent_soft};
             border-color: {t.accent_border};
             color: {t.accent};
-            font-weight: 700;
+            font-weight: {typo.nav_active_weight};
         }}
         QFrame#Card {{
             background-color: {t.card};
@@ -214,41 +218,46 @@ def build_stylesheet(t: ThemeTokens) -> str:
             color: {t.text};
         }}
         QLabel#PageTitle {{
-            font-size: 17pt;
-            font-weight: 700;
+            font-size: {typo.page_title_pt}pt;
+            font-weight: {typo.page_title_weight};
             color: {t.text};
         }}
         QLabel#PageSub {{
-            font-size: 9.5pt;
+            font-size: {typo.page_sub_pt}pt;
+            font-weight: 400;
             color: {t.text_muted};
             padding-bottom: 4px;
         }}
         QLabel#CardTitle {{
-            font-size: 11pt;
-            font-weight: 700;
+            font-size: {typo.card_title_pt}pt;
+            font-weight: {typo.card_title_weight};
             color: {t.text};
         }}
         QLabel#CardSub {{
-            font-size: 9pt;
+            font-size: {typo.card_sub_pt}pt;
+            font-weight: 400;
             color: {t.text_muted};
         }}
         QLabel#FieldLabel {{
-            font-size: 10pt;
+            font-size: {typo.field_label_pt}pt;
+            font-weight: {typo.field_label_weight};
             color: {t.text};
         }}
         QLabel#FieldHint {{
-            font-size: 9pt;
+            font-size: {typo.field_hint_pt}pt;
+            font-weight: 400;
             color: {t.text_muted};
-            margin-left: 6px;
+            margin-left: 8px;
         }}
         QLabel#AccentNote {{
-            font-size: 9.5pt;
+            font-size: {typo.page_sub_pt}pt;
             color: {t.accent};
-            font-weight: 600;
+            font-weight: {typo.emphasis_weight};
         }}
         QLabel#SectionTag {{
-            font-size: 8.5pt;
-            font-weight: 700;
+            font-size: {typo.section_tag_pt}pt;
+            font-weight: {typo.section_tag_weight};
+            letter-spacing: {typo.section_tag_spacing};
             color: {t.text_muted};
             padding-top: 4px;
             padding-bottom: 1px;
@@ -271,7 +280,7 @@ def build_stylesheet(t: ThemeTokens) -> str:
         QLabel#InfoBannerText {{
             font-size: 9.5pt;
             color: {t.text};
-            font-weight: 500;
+            font-weight: {typo.emphasis_weight};
         }}
         QLabel#InfoBannerHint {{
             font-size: 8.8pt;
@@ -292,8 +301,8 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border: 1px solid {t.accent};
             border-radius: 8px;
             padding: 7px 14px;
-            font-size: 9.5pt;
-            font-weight: 600;
+            font-size: {typo.btn_pt}pt;
+            font-weight: {typo.emphasis_weight};
         }}
         QPushButton#PrimaryBtn:hover {{
             background-color: {t.accent_hover};
@@ -305,8 +314,8 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border: 1px solid {t.input_border};
             border-radius: 8px;
             padding: 7px 12px;
-            font-size: 9.5pt;
-            font-weight: 500;
+            font-size: {typo.btn_pt}pt;
+            font-weight: {typo.btn_weight};
         }}
         QPushButton#SecondaryBtn:hover {{
             background-color: {t.btn_hover};
@@ -318,7 +327,7 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border: 1px solid {t.input_border};
             border-radius: 8px;
             padding: 6px 10px;
-            font-size: 10pt;
+            font-size: {typo.base_pt}pt;
             min-height: 22px;
             selection-background-color: {t.accent};
             selection-color: #FFFFFF;
@@ -336,8 +345,8 @@ def build_stylesheet(t: ThemeTokens) -> str:
             border-radius: 0px;
             padding: 0px 2px;
             min-height: 0px;
-            font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
-            font-size: 10pt;
+            font-family: {typo.css_mono_family};
+            font-size: {typo.base_pt}pt;
             font-weight: 600;
             selection-background-color: {t.accent};
             selection-color: #FFFFFF;
@@ -477,7 +486,7 @@ class ModernComboBox(QtWidgets.QComboBox):
         self._hovered = False
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(34)
-        self.setMinimumWidth(206)
+        self.setMinimumWidth(236)
 
     def set_theme(self, theme: ThemeTokens) -> None:
         self._theme = theme
@@ -508,8 +517,8 @@ class ModernComboBox(QtWidgets.QComboBox):
         p.drawRoundedRect(r, 8.0, 8.0)
 
         # Crisp HiDPI point-size text matching FieldLabel / StepperControl scale
-        f = QtGui.QFont(ui_font_family(), 10)
-        f.setHintingPreference(QtGui.QFont.HintingPreference.PreferFullHinting)
+        typo = get_locale_typography()
+        f = make_ui_font(typo.base_pt, typo.field_label_weight)
         p.setFont(f)
         p.setPen(QtGui.QColor(t.text))
         text_rect = r.adjusted(11, 0, -30, 0)
@@ -686,7 +695,7 @@ class StepperControl(QtWidgets.QFrame):
                 border: none;
                 padding: 0px 2px;
                 min-height: 0px;
-                font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
+                font-family: {get_locale_typography().css_mono_family};
                 font-size: 10pt;
                 font-weight: 600;
                 selection-background-color: {t.accent};
@@ -695,6 +704,7 @@ class StepperControl(QtWidgets.QFrame):
             QLabel#StepperUnit {{
                 background-color: transparent;
                 color: {t.text_muted};
+                font-family: {get_locale_typography().css_ui_family};
                 font-size: 9pt;
                 font-weight: 500;
                 padding-left: 1px;
@@ -938,9 +948,10 @@ class GlanceRadarWidget(QtWidgets.QWidget):
             p.drawEllipse(QtCore.QPointF(px, py), sr, sr)
 
         # Corner geek telemetry pill
+        p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
         tag_map = {"teal": "TRACKING", "red": "ALERT", "amber": "AWAY", "gray": "PAUSED"}
         tag = tag_map.get(self._color_key, "IDLE")
-        tf = QtGui.QFont("Cascadia Mono", 8, QtGui.QFont.Weight.Bold)
+        tf = make_ui_font(8.0, 700, mono=True)
         p.setFont(tf)
         p.setPen(QtGui.QColor(ac.red(), ac.green(), ac.blue(), 220))
         p.drawText(rect.adjusted(10, 7, -10, -7), QtCore.Qt.AlignmentFlag.AlignTop | QtCore.Qt.AlignmentFlag.AlignLeft, f"● {tag}")
@@ -988,6 +999,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing, True)
         th = self._theme
         w, h = self.width(), self.height()
         bar = QtCore.QRectF(12, 22, max(20, w - 24), 14)
@@ -1036,7 +1048,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
         p.drawLine(QtCore.QPointF(x0, bar.top() - 2), QtCore.QPointF(x0, bar.bottom() + 2))
 
         p.setPen(QtGui.QColor(th.text_muted))
-        p.setFont(QtGui.QFont(ui_font_family(), 8.5))
+        p.setFont(make_ui_font(8.5, 500))
         align_c = QtCore.Qt.AlignmentFlag.AlignCenter
         p.drawText(QtCore.QRectF(xl_away, 2, max(36.0, xl_out - xl_away), 16), align_c, tr("左屏"))
         p.drawText(QtCore.QRectF(xl_in, 2, max(44.0, xr_in - xl_in), 16), align_c, tr("中屏"))
@@ -1064,7 +1076,7 @@ class YawGaugeWidget(QtWidgets.QWidget):
                 zone_tag = tr(" · 中+右边缘缓冲")
 
         p.setPen(QtGui.QColor(th.text_sub))
-        p.setFont(QtGui.QFont(ui_font_family(), 9))
+        p.setFont(make_ui_font(9.0, 400))
         txt = (
             tr(
                 "相对偏航：{rel:+.1f}°{zone}（原始 {raw:+.1f}°，基准 {center:+.1f}°）",

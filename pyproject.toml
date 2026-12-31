@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openglance"
 version = "1.0.0"
-description = "Open-source Windows Hello IR spatial awareness, 3D head-pose Smart Display, and screen shield utility."
+description = "Open-source, ultra-low-CPU spatial awareness, 3D head-pose Smart Display, and screen protection utility for Windows (IR & RGB webcams)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
     { name = "Bruce Ding" },
 ]
-keywords = ["windows-hello", "infrared", "head-pose", "smart-display", "presence-detection", "glance", "privacy", "onnx"]
+keywords = ["windows-hello", "infrared", "webcam", "head-pose", "smart-display", "presence-detection", "glance", "screen-shield", "onnx"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Win32 (MS Windows)",

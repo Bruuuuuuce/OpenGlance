@@ -19,6 +19,7 @@ from openglance.notifier import (
     register_notification_channel,
 )
 from openglance.pad_battery import PadBatteryMonitor, PadBatteryStatus, _parse_dumpsys_battery
+from openglance.startup import check_required_models, get_autostart_command, log_crash
 from openglance.vision_engine import DetectedFace, VisionEngine, VisionResult, render_annotated_preview
 
 
@@ -294,6 +295,34 @@ class TestZeroExternalCapturePipeline(unittest.TestCase):
             DEFAULT_NOTIFICATION_CHANNELS[:] = [
                 c for c in DEFAULT_NOTIFICATION_CHANNELS if c.name != "_unit_test_capture_spy"
             ]
+
+
+class TestStartupAndCrashDiagnostics(unittest.TestCase):
+    def test_autostart_command_contains_minimized(self) -> None:
+        cmd = get_autostart_command()
+        self.assertIn("--minimized", cmd)
+        self.assertIn("main.py", cmd)
+
+    def test_missing_models_and_crash_log_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            with mock.patch("openglance.startup.MODELS_DIR", td_path):
+                missing = check_required_models()
+                self.assertIn("face_detection_yunet_2023mar.onnx", missing)
+
+            crash_p = td_path / "crash.log"
+            with mock.patch("openglance.startup.DATA_DIR", td_path), \
+                 mock.patch("openglance.startup.CRASH_LOG_PATH", crash_p):
+                try:
+                    raise RuntimeError("synthetic_test_error")
+                except RuntimeError:
+                    import sys
+                    et, ev, tb = sys.exc_info()
+                    out = log_crash(et, ev, tb, context="unit_test")
+                self.assertEqual(out, crash_p)
+                text = crash_p.read_text(encoding="utf-8")
+                self.assertIn("synthetic_test_error", text)
+                self.assertIn("unit_test", text)
 
 
 if __name__ == "__main__":

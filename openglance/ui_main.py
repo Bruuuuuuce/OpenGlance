@@ -12,14 +12,21 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import __app_name__
+from . import __app_name__, __version__
 from .camera_bridge import CameraDevice, IrCameraBridge, IrFrame, capture_local_rgb_photos, enumerate_cameras
 from .config import (
     CAPTURES_DIR,
+    DATA_DIR,
     EVENTS_PATH,
     AppConfig,
     load_config,
     save_config,
+)
+from .startup import (
+    is_autostart_enabled,
+    open_camera_privacy_settings,
+    open_folder,
+    set_autostart,
 )
 from .hello_watcher import WindowsHelloWatcher
 from .notifier import (
@@ -462,7 +469,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_pad_battery.setWordWrap(True)
         self.lbl_cam_status = QtWidgets.QLabel("摄像头启动中...")
         self.lbl_cam_status.setWordWrap(True)
-        lbl_hk = QtWidgets.QLabel("Ctrl+Alt+B 解除模糊 · Ctrl+Alt+P 暂停")
+        lbl_hk = QtWidgets.QLabel(f"Ctrl+Alt+B 解除模糊 · Ctrl+Alt+P 暂停\n{__app_name__} v{__version__}")
         lbl_hk.setObjectName("FieldHint")
         lbl_hk.setWordWrap(True)
         sb.addWidget(self.lbl_pad_battery)
@@ -843,129 +850,6 @@ class MainWindow(QtWidgets.QMainWindow):
         lrgb.addLayout(h_rgb_btn)
         v.addWidget(card_local_rgb)
 
-        self.sw_cap_adb = ToggleSwitch()
-        card_adb, ladb = create_card(
-            "外置设备 ADB 远程静默拍照（可选扩展）",
-            "息屏静默调用外置 Android 设备拍照并回传本地；无需外设时保持关闭即可。",
-            self.sw_cap_adb,
-            collapsible=True,
-        )
-        self.card_adb = card_adb
-
-        self.cb_adb_cam = ModernComboBox()
-        self.cb_adb_cam.addItem("前置摄像头", "front")
-        self.cb_adb_cam.addItem("后置摄像头", "back")
-        self.cb_adb_cam.addItem("前后双摄各拍一张", "both")
-        ladb.addWidget(row_widget("调用镜头", self.cb_adb_cam))
-
-        self.ed_adb_ip = QtWidgets.QLineEdit()
-        self.ed_adb_ip.setFixedWidth(182)
-        self.ed_adb_ip.setPlaceholderText("例如 192.168.1.100")
-        ladb.addWidget(row_widget("外置设备 IP 地址", self.ed_adb_ip))
-
-        self.sp_adb_warm = StepperControl(is_float=False)
-        self.sp_adb_warm.setRange(300, 4000)
-        self.sp_adb_warm.setSingleStep(100)
-        self.sp_adb_warm.setSuffix(" ms")
-        ladb.addWidget(row_widget("对焦测光预热时间", self.sp_adb_warm))
-
-        self.ed_adb_script = QtWidgets.QLineEdit()
-        self.ed_adb_script.setMinimumWidth(260)
-        self.ed_adb_script.setPlaceholderText("可选：外部拍照脚本路径（模板见 scripts/adb_photo_example.ps1）")
-        ladb.addWidget(row_widget("外部拍照脚本路径", self.ed_adb_script))
-
-        h_adb_btn = QtWidgets.QHBoxLayout()
-        btn_test_adb = QtWidgets.QPushButton("立即测试外置拍照")
-        btn_test_adb.setObjectName("SecondaryBtn")
-        btn_test_adb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        btn_test_adb.clicked.connect(self._test_adb_capture)
-        self.lbl_adb_test = QtWidgets.QLabel("")
-        self.lbl_adb_test.setObjectName("CardSub")
-        self.lbl_adb_test.setWordWrap(True)
-        h_adb_btn.addWidget(btn_test_adb, 0)
-        h_adb_btn.addWidget(self.lbl_adb_test, 1)
-        ladb.addLayout(h_adb_btn)
-        v.addWidget(card_adb)
-
-        self.sw_pad_bat = ToggleSwitch()
-        card_pad_bat, lbat = create_card(
-            "平板电量监控与低电量告警",
-            "后台通过无线 ADB 静默巡检平板电量（不亮屏），低电量或离线时按选定渠道告警。",
-            self.sw_pad_bat,
-            collapsible=True,
-        )
-        self.card_pad_bat = card_pad_bat
-
-        bat_stat_box, bat_stat_lay = make_sub_panel()
-        h_bat_stat = QtWidgets.QHBoxLayout()
-        h_bat_stat.setContentsMargins(0, 0, 0, 0)
-        h_bat_stat.setSpacing(10)
-        self.lbl_pad_bat_detail = QtWidgets.QLabel("等待首次检测...")
-        self.lbl_pad_bat_detail.setWordWrap(True)
-        btn_bat_refresh = QtWidgets.QPushButton("立即检测")
-        btn_bat_refresh.setObjectName("SecondaryBtn")
-        btn_bat_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        btn_bat_refresh.clicked.connect(self._refresh_pad_battery_now)
-        h_bat_stat.addWidget(self.lbl_pad_bat_detail, 1)
-        h_bat_stat.addWidget(btn_bat_refresh, 0)
-        bat_stat_lay.addLayout(h_bat_stat)
-        lbat.addWidget(bat_stat_box)
-
-        self.sp_bat_poll = StepperControl(is_float=False)
-        self.sp_bat_poll.setRange(1, 120)
-        self.sp_bat_poll.setSingleStep(1)
-        self.sp_bat_poll.setSuffix(" 分钟")
-        lbat.addWidget(row_widget("电量巡检周期", self.sp_bat_poll, "复用上方平板 IP，息屏静默读取"))
-
-        self.sw_bat_low = ToggleSwitch()
-        lbat.addWidget(row_widget("开启低电量告警", self.sw_bat_low))
-
-        self.box_bat_low_opts, lbat_low = make_sub_panel()
-        self.sp_bat_thresh = StepperControl(is_float=False)
-        self.sp_bat_thresh.setRange(5, 80)
-        self.sp_bat_thresh.setSingleStep(5)
-        self.sp_bat_thresh.setSuffix(" %")
-        lbat_low.addWidget(row_widget("低电量告警阈值", self.sp_bat_thresh, "电量低于或等于此值时触发"))
-
-        self.sp_bat_repeat = StepperControl(is_float=False)
-        self.sp_bat_repeat.setRange(5, 1440)
-        self.sp_bat_repeat.setSingleStep(10)
-        self.sp_bat_repeat.setSuffix(" 分钟")
-        lbat_low.addWidget(row_widget("重复提醒间隔", self.sp_bat_repeat, "持续低电量时每隔此时间再次提醒"))
-
-        self.sw_bat_chg_mute = ToggleSwitch()
-        lbat_low.addWidget(row_widget("充电时免打扰", self.sw_bat_chg_mute, "接入充电器后暂停告警并重置提醒周期"))
-        lbat.addWidget(self.box_bat_low_opts)
-
-        self.sw_bat_offline = ToggleSwitch()
-        lbat.addWidget(row_widget("平板离线告警", self.sw_bat_offline, "连续 2 次巡检无法连接 ADB 时提醒"))
-
-        lbat.addWidget(make_section_header("告警通知方式"))
-        self.sw_bat_feishu = ToggleSwitch()
-        lbat.addWidget(row_widget("飞书推送告警", self.sw_bat_feishu, "复用下方「飞书推送」Webhook / 应用凭证"))
-
-        self.sw_bat_webhook = ToggleSwitch()
-        lbat.addWidget(row_widget("通用 Webhook 告警", self.sw_bat_webhook, "复用下方「通用 Webhook」推送 JSON 事件"))
-
-        self.sw_bat_toast = ToggleSwitch()
-        lbat.addWidget(row_widget("系统托盘通知", self.sw_bat_toast))
-
-        self.sw_bat_sound = ToggleSwitch()
-        lbat.addWidget(row_widget("告警提示音", self.sw_bat_sound))
-
-        h_bat_btn = QtWidgets.QHBoxLayout()
-        btn_test_bat = QtWidgets.QPushButton("测试低电量告警")
-        btn_test_bat.setObjectName("SecondaryBtn")
-        btn_test_bat.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        btn_test_bat.clicked.connect(self._test_pad_battery_alert)
-        self.lbl_pad_bat_test = QtWidgets.QLabel("")
-        self.lbl_pad_bat_test.setObjectName("CardSub")
-        self.lbl_pad_bat_test.setWordWrap(True)
-        h_bat_btn.addWidget(btn_test_bat, 0)
-        h_bat_btn.addWidget(self.lbl_pad_bat_test, 1)
-        lbat.addLayout(h_bat_btn)
-        v.addWidget(card_pad_bat)
-
         self.sw_fs_wh = ToggleSwitch()
         card_fs, lfs = create_card(
             "飞书推送",
@@ -1047,6 +931,131 @@ class MainWindow(QtWidgets.QMainWindow):
         h_wh_btn.addWidget(self.lbl_wh_test, 1)
         lwh.addLayout(h_wh_btn)
         v.addWidget(card_wh)
+
+        v.addWidget(make_section_header("进阶外设扩展（可选，无需外置设备可忽略）"))
+
+        self.sw_cap_adb = ToggleSwitch()
+        card_adb, ladb = create_card(
+            "外置设备 ADB 远程静默拍照（可选扩展）",
+            "息屏静默调用外置 Android 设备拍照并回传本地；无需外设时保持关闭即可。",
+            self.sw_cap_adb,
+            collapsible=True,
+        )
+        self.card_adb = card_adb
+
+        self.cb_adb_cam = ModernComboBox()
+        self.cb_adb_cam.addItem("前置摄像头", "front")
+        self.cb_adb_cam.addItem("后置摄像头", "back")
+        self.cb_adb_cam.addItem("前后双摄各拍一张", "both")
+        ladb.addWidget(row_widget("调用镜头", self.cb_adb_cam))
+
+        self.ed_adb_ip = QtWidgets.QLineEdit()
+        self.ed_adb_ip.setFixedWidth(182)
+        self.ed_adb_ip.setPlaceholderText("例如 192.168.1.100")
+        ladb.addWidget(row_widget("外置设备 IP 地址", self.ed_adb_ip))
+
+        self.sp_adb_warm = StepperControl(is_float=False)
+        self.sp_adb_warm.setRange(300, 4000)
+        self.sp_adb_warm.setSingleStep(100)
+        self.sp_adb_warm.setSuffix(" ms")
+        ladb.addWidget(row_widget("对焦测光预热时间", self.sp_adb_warm))
+
+        self.ed_adb_script = QtWidgets.QLineEdit()
+        self.ed_adb_script.setMinimumWidth(260)
+        self.ed_adb_script.setPlaceholderText("可选：外部拍照脚本路径（模板见 scripts/adb_photo_example.ps1）")
+        ladb.addWidget(row_widget("外部拍照脚本路径", self.ed_adb_script))
+
+        h_adb_btn = QtWidgets.QHBoxLayout()
+        btn_test_adb = QtWidgets.QPushButton("立即测试外置拍照")
+        btn_test_adb.setObjectName("SecondaryBtn")
+        btn_test_adb.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_test_adb.clicked.connect(self._test_adb_capture)
+        self.lbl_adb_test = QtWidgets.QLabel("")
+        self.lbl_adb_test.setObjectName("CardSub")
+        self.lbl_adb_test.setWordWrap(True)
+        h_adb_btn.addWidget(btn_test_adb, 0)
+        h_adb_btn.addWidget(self.lbl_adb_test, 1)
+        ladb.addLayout(h_adb_btn)
+        v.addWidget(card_adb)
+
+        self.sw_pad_bat = ToggleSwitch()
+        card_pad_bat, lbat = create_card(
+            "外置 Android 设备电量监控（可选扩展）",
+            "后台通过无线 ADB 静默巡检外置设备电量（不亮屏），低电量或离线时按选定渠道告警。",
+            self.sw_pad_bat,
+            collapsible=True,
+        )
+        self.card_pad_bat = card_pad_bat
+
+        bat_stat_box, bat_stat_lay = make_sub_panel()
+        h_bat_stat = QtWidgets.QHBoxLayout()
+        h_bat_stat.setContentsMargins(0, 0, 0, 0)
+        h_bat_stat.setSpacing(10)
+        self.lbl_pad_bat_detail = QtWidgets.QLabel("等待首次检测...")
+        self.lbl_pad_bat_detail.setWordWrap(True)
+        btn_bat_refresh = QtWidgets.QPushButton("立即检测")
+        btn_bat_refresh.setObjectName("SecondaryBtn")
+        btn_bat_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_bat_refresh.clicked.connect(self._refresh_pad_battery_now)
+        h_bat_stat.addWidget(self.lbl_pad_bat_detail, 1)
+        h_bat_stat.addWidget(btn_bat_refresh, 0)
+        bat_stat_lay.addLayout(h_bat_stat)
+        lbat.addWidget(bat_stat_box)
+
+        self.sp_bat_poll = StepperControl(is_float=False)
+        self.sp_bat_poll.setRange(1, 120)
+        self.sp_bat_poll.setSingleStep(1)
+        self.sp_bat_poll.setSuffix(" 分钟")
+        lbat.addWidget(row_widget("电量巡检周期", self.sp_bat_poll, "复用上方外置设备 IP，息屏静默读取"))
+
+        self.sw_bat_low = ToggleSwitch()
+        lbat.addWidget(row_widget("开启低电量告警", self.sw_bat_low))
+
+        self.box_bat_low_opts, lbat_low = make_sub_panel()
+        self.sp_bat_thresh = StepperControl(is_float=False)
+        self.sp_bat_thresh.setRange(5, 80)
+        self.sp_bat_thresh.setSingleStep(5)
+        self.sp_bat_thresh.setSuffix(" %")
+        lbat_low.addWidget(row_widget("低电量告警阈值", self.sp_bat_thresh, "电量低于或等于此值时触发"))
+
+        self.sp_bat_repeat = StepperControl(is_float=False)
+        self.sp_bat_repeat.setRange(5, 1440)
+        self.sp_bat_repeat.setSingleStep(10)
+        self.sp_bat_repeat.setSuffix(" 分钟")
+        lbat_low.addWidget(row_widget("重复提醒间隔", self.sp_bat_repeat, "持续低电量时每隔此时间再次提醒"))
+
+        self.sw_bat_chg_mute = ToggleSwitch()
+        lbat_low.addWidget(row_widget("充电时免打扰", self.sw_bat_chg_mute, "接入充电器后暂停告警并重置提醒周期"))
+        lbat.addWidget(self.box_bat_low_opts)
+
+        self.sw_bat_offline = ToggleSwitch()
+        lbat.addWidget(row_widget("设备离线告警", self.sw_bat_offline, "连续 2 次巡检无法连接 ADB 时提醒"))
+
+        lbat.addWidget(make_section_header("告警通知方式"))
+        self.sw_bat_feishu = ToggleSwitch()
+        lbat.addWidget(row_widget("飞书推送告警", self.sw_bat_feishu, "复用上方「飞书推送」Webhook / 应用凭证"))
+
+        self.sw_bat_webhook = ToggleSwitch()
+        lbat.addWidget(row_widget("通用 Webhook 告警", self.sw_bat_webhook, "复用上方「通用 Webhook」推送 JSON 事件"))
+
+        self.sw_bat_toast = ToggleSwitch()
+        lbat.addWidget(row_widget("系统托盘通知", self.sw_bat_toast))
+
+        self.sw_bat_sound = ToggleSwitch()
+        lbat.addWidget(row_widget("告警提示音", self.sw_bat_sound))
+
+        h_bat_btn = QtWidgets.QHBoxLayout()
+        btn_test_bat = QtWidgets.QPushButton("测试低电量告警")
+        btn_test_bat.setObjectName("SecondaryBtn")
+        btn_test_bat.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_test_bat.clicked.connect(self._test_pad_battery_alert)
+        self.lbl_pad_bat_test = QtWidgets.QLabel("")
+        self.lbl_pad_bat_test.setObjectName("CardSub")
+        self.lbl_pad_bat_test.setWordWrap(True)
+        h_bat_btn.addWidget(btn_test_bat, 0)
+        h_bat_btn.addWidget(self.lbl_pad_bat_test, 1)
+        lbat.addLayout(h_bat_btn)
+        v.addWidget(card_pad_bat)
 
         v.addStretch(1)
         return self._wrap_scroll(inner)
@@ -1236,6 +1245,42 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         v.addWidget(card_perf)
 
+        card_sys, lsys = create_card(
+            "系统与自启动",
+            f"管理开机自启动、托盘行为与本地诊断日志（当前版本 v{__version__}）。",
+        )
+        self.sw_autostart = ToggleSwitch()
+        lsys.addWidget(
+            row_widget(
+                "开机自动启动",
+                self.sw_autostart,
+                "登录 Windows 后自动静默启动并驻留系统托盘（无需管理员权限）",
+            )
+        )
+        self.sw_start_min = ToggleSwitch()
+        lsys.addWidget(row_widget("启动时自动最小化到托盘", self.sw_start_min, "启动后不弹出主窗口，直接后台运行"))
+
+        self.sw_close_tray = ToggleSwitch()
+        lsys.addWidget(row_widget("关闭主窗口时最小化到托盘", self.sw_close_tray, "关闭后保持后台感知，右键托盘可彻底退出"))
+
+        h_sys_btns = QtWidgets.QHBoxLayout()
+        btn_open_data = QtWidgets.QPushButton("打开配置与日志目录")
+        btn_open_data.setObjectName("SecondaryBtn")
+        btn_open_data.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_open_data.clicked.connect(lambda: open_folder(DATA_DIR))
+        btn_cam_perm = QtWidgets.QPushButton("Windows 相机隐私设置")
+        btn_cam_perm.setObjectName("SecondaryBtn")
+        btn_cam_perm.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_cam_perm.clicked.connect(open_camera_privacy_settings)
+        self.lbl_sys_hint = QtWidgets.QLabel("")
+        self.lbl_sys_hint.setObjectName("CardSub")
+        self.lbl_sys_hint.setWordWrap(True)
+        h_sys_btns.addWidget(btn_open_data, 0)
+        h_sys_btns.addWidget(btn_cam_perm, 0)
+        h_sys_btns.addWidget(self.lbl_sys_hint, 1)
+        lsys.addLayout(h_sys_btns)
+        v.addWidget(card_sys)
+
         v.addStretch(1)
         return self._wrap_scroll(inner)
 
@@ -1258,6 +1303,10 @@ class MainWindow(QtWidgets.QMainWindow):
         btn_open_dir.setObjectName("PrimaryBtn")
         btn_open_dir.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_open_dir.clicked.connect(self._open_captures_dir)
+        btn_open_data_ev = QtWidgets.QPushButton("打开配置/日志目录")
+        btn_open_data_ev.setObjectName("SecondaryBtn")
+        btn_open_data_ev.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn_open_data_ev.clicked.connect(lambda: open_folder(DATA_DIR))
         btn_refresh = QtWidgets.QPushButton("刷新记录")
         btn_refresh.setObjectName("SecondaryBtn")
         btn_refresh.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
@@ -1267,6 +1316,7 @@ class MainWindow(QtWidgets.QMainWindow):
         btn_clear_ev.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         btn_clear_ev.clicked.connect(self._clear_events)
         hb.addWidget(btn_open_dir)
+        hb.addWidget(btn_open_data_ev)
         hb.addWidget(btn_refresh)
         hb.addWidget(btn_clear_ev)
         hb.addStretch(1)
@@ -1424,8 +1474,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sw_bat_feishu, self.sw_bat_webhook, self.sw_bat_toast, self.sw_bat_sound,
             self.sw_fs_wh, self.sw_fa_ir, self.sw_custom_wh,
             self.sw_mirror, self.sw_adaptive_fps, self.sw_low_res_det, self.sw_sface_low,
+            self.sw_start_min, self.sw_close_tray,
         ]:
             sw.toggled.connect(self._save_ui_to_config)
+        self.sw_autostart.toggled.connect(self._on_autostart_toggled)
 
         for cb in [
             self.cb_pres_action, self.cb_pres_mode, self.cb_alert_scope,
@@ -1674,6 +1726,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sw_low_res_det.setChecked(c.camera.low_res_detect)
             self._set_combo_data(self.cb_pose_mode, c.camera.head_pose_mode)
             self.sw_sface_low.setChecked(c.camera.sface_low_freq)
+            self.sw_autostart.setChecked(is_autostart_enabled())
+            self.sw_start_min.setChecked(c.start_minimized)
+            self.sw_close_tray.setChecked(c.minimize_to_tray)
             self._update_owner_label()
             self._refresh_master_buttons()
             self._refresh_conditional_ui()
@@ -1779,6 +1834,8 @@ class MainWindow(QtWidgets.QMainWindow):
         c.camera.low_res_detect = self.sw_low_res_det.isChecked()
         c.camera.head_pose_mode = str(self.cb_pose_mode.currentData() or "auto")
         c.camera.sface_low_freq = self.sw_sface_low.isChecked()
+        c.start_minimized = self.sw_start_min.isChecked()
+        c.minimize_to_tray = self.sw_close_tray.isChecked()
         self.row_ir_torch.setVisible(c.camera.source_mode not in ("color", "opencv"))
         if hasattr(self, "camera") and self.camera is not None:
             self.camera.fps = c.camera.fps
@@ -2065,6 +2122,18 @@ class MainWindow(QtWidgets.QMainWindow):
             self._tray_color = st.status_color
             self.tray.setIcon(make_tray_icon(st.status_color))
         self.tray.setToolTip(f"{__app_name__} — {st.status_title}")
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        if getattr(self, "_loading_ui", False):
+            return
+        ok, msg = set_autostart(bool(checked))
+        self.lbl_sys_hint.setText(msg)
+        if not ok:
+            self._loading_ui = True
+            try:
+                self.sw_autostart.setChecked(is_autostart_enabled())
+            finally:
+                self._loading_ui = False
 
     def _on_camera_status_ui(self, text: str, ok: bool) -> None:
         self._cam_ok = ok

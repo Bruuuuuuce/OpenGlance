@@ -1,59 +1,79 @@
 # OpenGlance
 
-**开源低功耗 Windows 空间感知、3D 多屏智显与屏幕防护工具——同时支持 Windows Hello 红外镜头、普通 RGB/USB 摄像头与虚拟摄像头。**
+**面向 Windows 10/11 的开源超低功耗空间感知、3D 多屏智显与屏幕防护工具——同时兼容 Windows Hello 红外摄像头、普通 RGB/USB 摄像头与虚拟摄像头。**
 
 [English](README.md) | 简体中文
 
-[![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6)](#运行环境)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#快速开始)
+[![Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20(x64)-0078D6)](#安装与使用)
+[![Cameras](https://img.shields.io/badge/cameras-Windows%20Hello%20IR%20%7C%20RGB%20%7C%20Virtual-14B8A6)](#摄像头兼容矩阵)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](#从源码运行或自行打包)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14B8A6)](LICENSE)
+
+---
+
+<p align="center">
+  <img src="docs/images/ui-overview-dark.png" alt="OpenGlance 深色主题 — 安全感知主界面" width="49%" />
+  <img src="docs/images/ui-preview-light.png" alt="OpenGlance 浅色主题 — 实时预览与镜头切换" width="49%" />
+</p>
 
 ---
 
 ## 项目简介
 
-大多数现代 Windows 笔记本都配备了独立的 **Windows Hello 红外摄像头**，但除了开机解锁外 99% 的时间都处于闲置状态；而台式机或无红外模块的设备通常只有普通 **RGB / USB 摄像头** 或手机虚拟摄像头（OBS / DroidCam / Camo）。部分品牌自带的 Glance 工具存在机型绑定、新红外模组频繁闪烁或与通行密钥冲突等问题。
+**OpenGlance** 是一款专为通用 Windows 电脑打造的轻量级桌面空间感知软件。无论你的设备配备 **Windows Hello 红外镜头**、普通笔记本/台式机 **RGB/USB 摄像头**，还是 **OBS / DroidCam / Camo 等虚拟摄像头**，均可零门槛开箱即用。
 
-**OpenGlance** 通过原生 `WinRT MediaFrameReader` + DirectShow/OpenCV 统一驱动**红外与普通彩色镜头**（自动优先红外，无红外自动回退彩色镜头），在 **`< 1.5%` 后台 CPU** 占用下提供高精准 3D 头部姿态感知、多屏注意力切换、屏幕防窥保护、Windows Hello 毫秒级自动让权与可扩展告警联动，全部视觉推理 **100% 本地离线完成**。
+全部视觉检测与 3D 姿态推理均 **100% 在本地 CPU 离线完成**，托盘后台综合占用 **`< 1.5%` CPU**；提供在席自动息屏/锁屏、低干扰边角视线提示、全屏亚克力遮蔽、多屏注意力智显与 Windows Hello 毫秒级自动让权，无品牌机型绑定、无云端依赖。
 
 ---
 
 ## 核心特性
 
-- **全镜头兼容采集（`native/IrCapture.cs` + `camera_bridge.py`）**
-  - **自动优先红外 + 无缝回退普通镜头**：有 Windows Hello 红外摄像头时自动以最高分辨率（如 `640×480` 10-bit IR）暗光无感运行；无红外硬件时自动切换内置/外接 **WinRT 彩色 RGB 镜头**或 **DirectShow / 虚拟摄像头**（OBS Virtual Camera、DroidCam、Camo、Iriun 等）。
-  - **界面实时切换摄像头**：在「**预览与校准**」中可随时下拉选择不同红外/彩色/虚拟镜头；切到普通彩色镜头时自动隐藏红外补光灯滑块，且不触发 Windows Hello 通行密钥让权暂停。
-  - **红外专项画质增强**：**带死区的高光保护自动曝光（AE） + Log-HDR 色调映射**消除近距离过曝与闪烁；**红外补光灯实时无极调光（`0%–100%`）**针对 Realtek DMFT 模组重映射有效 PWM 区间，拖动即时生效不重启镜头。
-- **Windows Hello 零冲突自动让权**
-  - **锁屏与休眠**：`WTSRegisterSessionNotification` + `WM_POWERBROADCAST` + 安全桌面看门狗即时释放红外镜头，原生支持锁屏刷脸解锁。
-  - **通行密钥 / Edge 密码验证 / 生物认证弹窗**：基于 Win32 `SetWinEventHook`（`0%` CPU）在 `CredentialUIBroker`（`Credential Dialog Xaml Host`）创建瞬间通过 `FASTQUIT` 释放独占镜头，验证结束后自动恢复监测，无需手动暂停。
+- **全镜头兼容，无需特定品牌硬件**
+  - **Windows Hello 红外镜头（自动优先）**：原生 `WinRT MediaFrameReader` 10-bit 采集（如 `640×480` YUY2/Gray16），支持全黑暗光无感监测；内置带死区高光保护自动曝光（AE）、Log-HDR 色调映射与红外补光灯实时调光（`0%–100%`，不重启镜头）。
+  - **普通 RGB / USB 与虚拟摄像头**：完整兼容笔记本前置彩摄、外接 USB 摄像头以及 OBS Virtual Camera / DroidCam / Camo / Iriun 等 DirectShow 虚拟镜头，界面下拉即时切换。
+- **Windows Hello 与通行密钥零冲突自动让权**
+  - **锁屏与休眠**：基于 `WTSRegisterSessionNotification` + `WM_POWERBROADCAST` + 安全桌面看门狗即时释放红外镜头，锁屏刷脸解锁原生无感。
+  - **通行密钥 / 浏览器密码 / 安全验证弹窗**：基于 Win32 `SetWinEventHook`（`0%` CPU）毫秒级捕获 `CredentialUIBroker`，在生物服务接管前通过 `FASTQUIT` 释放红外传感器，验证结束后自动恢复。（使用普通彩色镜头时自动跳过，不打断监测。）
 - **前沿轻量 3D 头部姿态估计（静止标准差 `~0.25°`）**
-  - **双模态融合**：MediaPipe V2 478 点 3D 刚体颅骨网格（仅取 35 个骨性标志点，完全排除眼皮、嘴唇与下颌 → `SQPNP + LM` 求解真实世界 6-DoF `[R|t]`）+ **6DRepNet-MobileNetV2**（连续 `SO(3)` 6D 旋转矩阵 + 针孔视差补偿）。
-  - **刚体关键点引导的稳定 ROI** 消除检测框抖动，搭配**零滞回创新自适应卡尔曼滤波 + 单帧 Hampel 毛刺门限**，左右转头回正无偏移、眨眼说话不抖动。
+  - 双模态融合：**MediaPipe V2 478 点 3D 刚体颅骨网格**（仅取 35 个骨性标志点，完全排除眼皮、嘴唇与下颌 → `SQPNP + LM`）+ **6DRepNet-MobileNetV2**（连续 `SO(3)` 6D 旋转矩阵 + 针孔视差补偿）。
+  - 关键点引导稳定 ROI + 零滞回创新自适应卡尔曼滤波 + 单帧 Hampel 毛刺门限，左右转头回正无偏移、眨眼说话不抖动。
 - **完整桌面感知模块（支持多屏混合 DPI）**
-  - **Presence（在席检测）**：离席自动调暗、息屏或锁屏，支持触发前渐暗缓冲。
-  - **Attention Guard & Screen Shield（注视防护与智能遮蔽）**：屏幕边角低干扰指南针视线图标（指示他人方位）、全屏亚克力模糊遮罩（`Ctrl+Alt+B` 随时临时解除）、动态防拍水印，以及本地 SFace 本人身份识别。
-  - **Smart Display（多屏智显）**：根据 3D 头部偏航角自动模糊/调暗未注视屏幕，支持**边缘缓冲区**与一键正中 `0°` 校准。
-- **极致后台功耗控制（12 线程 CPU 托盘后台 `< 1.5%`）**
-  - 关闭 ONNX Runtime 线程池忙等自旋（`allow_spinning=0`）、限制 OpenCV 线程同步开销、托盘隐藏自动休眠 UI 与雷达动画。
-  - 内置「**性能与功耗**」卡片：可选基础帧率（`12 / 8 / 5 FPS`）、后台智能自适应降频（静默降至 `4 FPS`，有动态瞬间回满帧）、`320×240` 轻量找框、3D 姿态自动按需启停、SFace 低频复核。
-- **零外设本地高清抓拍、可扩展通知与可选外设生态**
-  - **无需外置设备即可自动抓拍**：支持保存当前监测镜头快照（可选仅标注图 / 仅原图 / 原图+标注图）；在具备双摄（Windows Hello 红外 + 内置/外接彩色 RGB 镜头）的设备上，还可开启「**本机高清彩色镜头抓拍**」——平时仅用红外低功耗监测，触发瞬间临时唤起彩色镜头连拍 1～3 张高清彩照后立即关闭镜头。
-  - 抽象 `NotificationChannel` 通知接口：内置**飞书推送**（支持 Webhook 卡片及免 `chat_id` 图文上传）与**通用 JSON Webhook**（便于直接对接 Home Assistant、n8n、Bark、企微/钉钉中转等）。
-  - 可选配外部 **ADB 静默拍照脚本**（提供开源模板 `scripts/adb_photo_example.ps1`）及 **无线 ADB 外置平板电量监控与低电量/离线告警**。
+  - **Presence（在席检测）**：离开工位自动调暗、息屏或锁屏，支持触发前渐暗缓冲提醒。
+  - **Attention Guard & Screen Shield（注视防护与智能遮蔽）**：屏幕边角低干扰指南针视线图标（提示他人注视方位）、全屏亚克力模糊遮罩（`Ctrl+Alt+B` 随时临时解除）、动态防拍水印，以及本地 **SFace** 本人身份识别。
+  - **Smart Display（多屏智显）**：根据 3D 头部偏航角自动调暗/模糊未注视显示器，内置**边缘双清缓冲区**与一键正中 `0°` 校准。
+- **极致低功耗后台调度（12 线程 CPU 后台 `< 1.5%`）**
+  - 关闭 ONNX Runtime 自旋忙等（`allow_spinning=0`），支持后台静默自适应降至 `4 FPS`（出现人员或打开预览瞬间回满帧）、`320×240` 轻量找框、3D 姿态按需启停、SFace 低频复核与托盘隐藏自动休眠 UI。
+- **零外设本地抓拍与可扩展通知**
+  - **无需外置设备即可自动留存**：支持保存当前监测镜头快照（可选仅标注图 / 仅原图 / 原图与标注图同存）；双摄笔记本在红外监测时还可开启「**本机高清彩色镜头抓拍**」，触发瞬间唤起内置/外接彩色镜头连拍 1～3 张 `1080p`/`720p` 彩照并立即关闭镜头。
+  - **通知与可选外设扩展**：抽象 `NotificationChannel` 接口，内置**飞书推送**（支持 Webhook 卡片及免 `chat_id` 图文上传）与**通用 JSON Webhook**（可直接对接 Home Assistant、n8n、Bark、企微/钉钉中转等）；另提供可选外置 ADB 拍照脚本模板（`scripts/adb_photo_example.ps1`）及 Android 设备电量监控。
+- **面向日常使用的桌面细节**
+  - 跟随系统深浅色/深色/浅色主题、一键**开机自启动**（写入当前用户注册表，无需管理员权限）、静默启动进托盘、单实例防多开、一键跳转 Windows 相机隐私设置与 `data/crash.log` 本地诊断日志。
 
 ---
 
-## 运行环境
+## 摄像头兼容矩阵
 
-- **操作系统**：Windows 10（1903+）或 Windows 11（64 位）。
-- **摄像头**：支持 **Windows Hello 红外摄像头**（推荐，支持全黑暗光无感检测）、**内置/外接普通 RGB/USB 摄像头**，或 **OBS / DroidCam / Camo 等虚拟摄像头**。
-- **Python**：Python 3.10 – 3.12。
-- **编译环境**：**无需安装 Visual Studio**，`scripts/build_native.ps1` 直接调用 Windows 自带的 `.NET Framework 4.x csc.exe` 编译 `native/IrCapture.exe`。
+| 摄像头类型 | 暗光 / 全黑环境 | 红外补光调光 | Windows Hello 自动让权 | 彩色快照 |
+| --- | :---: | :---: | :---: | :---: |
+| **Windows Hello 红外镜头**（内置 / 外接 USB） | 支持（850/940nm） | 随硬件支持 | 自动（`<50ms`） | 可联动本机第二颗彩摄 |
+| **普通 RGB / USB 摄像头**（WinRT 彩色流） | 依赖环境光 | 自动隐藏 | 无需让权（无冲突） | 原生彩色 |
+| **虚拟摄像头**（OBS / DroidCam / Camo / Iriun） | 依赖源画面 | 自动隐藏 | 无需让权（无冲突） | 原生彩色 |
 
 ---
 
-## 快速开始
+## 安装与使用
+
+### 方式一：下载便携绿色版（推荐普通用户，无需安装 Python）
+
+1. 前往 [**Releases 页面**](https://github.com/Bruuuuuuce/OpenGlance/releases) 下载最新版 **`OpenGlance-vX.Y.Z-win64.zip`**。
+2. 解压到任意文件夹（例如 `D:\Apps\OpenGlance\`）——压缩包已内置全部 4 个经 SHA-256 校验的开源 ONNX 模型与原生 `IrCapture.exe`。
+3. 双击 **`OpenGlance.exe`** 即可直接使用，无需配置环境或命令行。
+
+> **关于 Windows SmartScreen 提示**：由于开源个人项目未购买商业 EV 代码签名证书，首次双击 `OpenGlance.exe` 时 Windows 可能会弹出“Windows 已保护你的电脑”蓝框提示。你可以核对随包发布的 `SHA256SUMS.txt`、查阅 [GitHub Actions](https://github.com/Bruuuuuuce/OpenGlance/actions) 公开构建日志、点击「**更多信息 → 仍要运行**」，或按下方步骤直接从源码运行/自行打包。
+
+### 方式二：从源码运行或自行打包
+
+**运行环境**：Windows 10（1903+）或 Windows 11（64 位）· Python 3.10 – 3.12 · 无需 Visual Studio（`scripts/build_native.ps1` 直接调用系统自带 `.NET Framework 4.x csc.exe`）。
 
 ```powershell
 # 1. 克隆仓库
@@ -65,28 +85,58 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 3. 下载并校验 4 个开源 ONNX 模型（自动 SHA-256 校验，约 50 MB）
+# 3. 下载并校验 4 个开源 ONNX 模型（约 50 MB，自动 SHA-256 校验并内置国内镜像回退）
 python scripts/download_models.py
 
-# 4. 编译原生 WinRT 红外采集组件（约 2 秒）
+# 4. 编译原生 WinRT 采集组件（约 2 秒）
 powershell -ExecutionPolicy Bypass -File scripts/build_native.ps1
 
 # 5. 启动 OpenGlance
 .\Start-OpenGlance.bat
 ```
 
+如需在本地打包独立便携版 `OpenGlance.exe`：
+
+```powershell
+pip install pyinstaller>=6.10.0
+powershell -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -Version v1.0.0
+```
+
 > **全局快捷键**：`Ctrl+Alt+B` 临时解除全屏模糊 10 秒 · `Ctrl+Alt+P` 暂停/恢复安全感知。
+
+---
+
+## 实测性能（12 线程笔记本 CPU，640×480 10-bit IR）
+
+| 运行档位 | 总 CPU 占用 | 单帧推理耗时 | 说明 |
+| --- | :---: | :---: | --- |
+| 托盘后台（默认智能自适应） | **`~0.9%`**（+ `0.46%` 原生采集） | `7.2 ms` | 静默 `4 FPS` + `320×240` 找框 + 姿态按需启停 |
+| 多屏智显轻量档（`pnp3d`，12 FPS） | **`~2.1%`** | `22.0 ms` | 478 点 3D 刚体颅骨 SQPNP |
+| 实时预览 / 全精度融合（12 FPS） | **`~2.7%`** | `20.9 ms` | 478 点 3D SQPNP + 6DRepNet-MNv2（静止抖动 `0.25°`） |
+
+---
+
+## 常见问题（FAQ）
+
+- **没有 Windows Hello 红外摄像头能用吗？**
+  完全可以。程序默认会自动优先使用红外镜头；如果设备没有红外硬件，会自动切换到普通内置/外接 RGB 摄像头或 DirectShow 虚拟摄像头。
+- **提示找不到摄像头或黑屏怎么办？**
+  点击「**预览与校准 → 系统与自启动 → Windows 相机隐私设置**」，确认已允许“桌面应用访问你的相机”，并检查是否有其他视频会议软件独占了镜头。
+- **会和 Windows Hello 刷脸解锁、Edge 密码/通行密钥冲突吗？**
+  不会。锁屏、休眠以及通行密钥弹窗出现时都会自动释放红外镜头，认证完成后自动恢复。
+- **如何彻底卸载？**
+  在「系统与自启动」中关闭“开机自动启动”，退出托盘程序后直接删除文件夹即可，无任何系统残留。
 
 ---
 
 ## 隐私与安全声明
 
-- **100% 本地离线推理**：人脸检测、3D 头部姿态与本人面部特征比对均完全在本地 CPU 完成，不上传任何原始画面。
-- **零隐式联网**：仅在你主动配置飞书 / 通用 Webhook 通知或运行模型下载脚本时才会发起网络请求。
-- **零敏感数据入库**：本地配置（`data/config.json`）、人脸特征向量（`data/owner_embeddings.npy`）、日志（`data/events.jsonl`）及快照（`captures/`）均已通过 `.gitignore` 严格隔离。
+- **100% 本地离线推理**：人脸检测、3D 头部姿态与本人面部特征比对均完全在本地 CPU 完成，不上传任何原始画面或生物特征。
+- **零隐式联网**：仅在你主动配置飞书 / 通用 Webhook 通知，或从源码运行模型下载脚本时才会发起网络请求。
+- **便携隔离**：用户配置（`data/config.json`）、本地人脸特征（`data/owner_embeddings.npy`）、日志（`data/events.jsonl`、`data/crash.log`）及快照（`captures/`）全部保存在程序目录内，且通过 `.gitignore` 严格隔离。
 
 ---
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。第三方模型与依赖的许可证说明请参阅 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+本项目基于 [MIT License](LICENSE) 开源。第三方模型与依赖许可详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，版本更新记录详见 [CHANGELOG.md](CHANGELOG.md)。

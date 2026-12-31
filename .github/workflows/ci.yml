@@ -1,4 +1,4 @@
-name: CI & Native Build
+name: CI & Release Build
 
 on:
   push:
@@ -6,6 +6,16 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_portable:
+        description: "Also build & verify the standalone portable OpenGlance.exe ZIP"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -14,7 +24,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build native WinRT IR capture bridge (IrCapture.exe)
+      - name: Build native WinRT camera capture bridge (IrCapture.exe)
         shell: pwsh
         run: ./scripts/build_native.ps1
 
@@ -40,25 +50,40 @@ jobs:
           path: native/IrCapture.exe
           retention-days: 14
 
-      - name: Package release archive on tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Install PyInstaller for portable release build
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_portable)
+        run: python -m pip install pyinstaller>=6.10.0
+
+      - name: Build & verify standalone portable Windows release ZIP
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_portable)
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $stage = Join-Path $env:RUNNER_TEMP "OpenGlance-$tag"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item -Path main.py, requirements.txt, pyproject.toml, LICENSE, README.md, README.zh-CN.md, THIRD_PARTY_NOTICES.md, Start-OpenGlance.bat, Start-OpenGlance-Debug.bat -Destination $stage
-          Copy-Item -Path openglance, scripts, assets -Destination $stage -Recurse
-          New-Item -ItemType Directory -Path (Join-Path $stage 'native'), (Join-Path $stage 'data'), (Join-Path $stage 'models'), (Join-Path $stage 'captures') -Force | Out-Null
-          Copy-Item -Path native\IrCapture.cs, native\IrCapture.exe -Destination (Join-Path $stage 'native')
-          Copy-Item -Path data\config.example.json -Destination (Join-Path $stage 'data')
-          $zip = "OpenGlance-$tag-win64.zip"
-          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
-          Write-Host "Packaged $zip"
+          $ver = if ($env:GITHUB_REF_NAME -like 'v*') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          ./scripts/build_portable.ps1 -Version $ver
 
-      - name: Create GitHub Release on tag
+      - name: Upload portable release artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_portable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenGlance-portable-win64
+          path: |
+            OpenGlance-*-win64.zip
+            SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: OpenGlance-*-win64.zip
+          files: |
+            OpenGlance-*-win64.zip
+            SHA256SUMS.txt
+            native/IrCapture.exe
           generate_release_notes: true
+          body: |
+            ### Quick Start (No Python Required)
+            1. Download **`OpenGlance-${{ github.ref_name }}-win64.zip`** below and extract it to any folder.
+            2. Double-click **`OpenGlance.exe`** — all 4 ONNX models and the native WinRT camera bridge (`IrCapture.exe`) are bundled and SHA-256 verified.
+            3. First launch on Windows may display a **Windows SmartScreen** prompt because this open-source release is community-built without a paid EV code-signing certificate. Click **More info → Run anyway**, verify `SHA256SUMS.txt`, or inspect/build directly from source.
+
+            > **Note:** The desktop UI in `v1.0.0` is currently in Simplified Chinese (`简体中文`), with full English UI localization planned for `v1.1`. See [`README.md`](https://github.com/Bruuuuuuce/OpenGlance/blob/main/README.md) for documentation.

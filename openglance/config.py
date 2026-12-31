@@ -2,18 +2,24 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
 
-APP_DIR = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).resolve().parent
+else:
+    APP_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = APP_DIR / "data"
 CAPTURES_DIR = APP_DIR / "captures"
 MODELS_DIR = APP_DIR / "models"
+ASSETS_DIR = APP_DIR / "assets"
 NATIVE_EXE = APP_DIR / "native" / "IrCapture.exe"
 CONFIG_PATH = DATA_DIR / "config.json"
 EVENTS_PATH = DATA_DIR / "events.jsonl"
+CRASH_LOG_PATH = DATA_DIR / "crash.log"
 OWNER_EMB_PATH = DATA_DIR / "owner_embeddings.npy"
 
 

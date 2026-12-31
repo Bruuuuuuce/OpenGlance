@@ -1,0 +1,56 @@
+name: Bug Report
+description: Report a crash, camera compatibility issue, or unexpected behavior in OpenGlance.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in the environment details below so we can reproduce and fix it quickly.
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation Method
+      options:
+        - Portable Release ZIP (OpenGlance.exe)
+        - Run from Source (Python + build_native.ps1)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenGlance Version
+      placeholder: "e.g. v1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows Version & Hardware
+      placeholder: "e.g. Windows 11 24H2, ThinkPad X1 Carbon / Desktop + Logitech C920"
+    validations:
+      required: true
+  - type: dropdown
+    id: camera_type
+    attributes:
+      label: Camera Type
+      options:
+        - Windows Hello Built-in IR Camera
+        - Windows Hello USB IR Camera
+        - Built-in / USB RGB Webcam
+        - Virtual Camera (OBS / DroidCam / Camo / Iriun)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic Logs (Optional)
+      description: "Paste relevant lines from `data/crash.log` or `native/IrCapture.exe --list` output (redact any personal URLs or tokens)."
+      render: text

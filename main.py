@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from openglance import __app_name__
-from openglance.config import ensure_dirs, load_config
+from openglance import __app_name__, __version__
+from openglance.config import APP_DIR, CRASH_LOG_PATH, MODELS_DIR, NATIVE_EXE, ensure_dirs, load_config
+from openglance.startup import check_required_models, is_frozen, log_crash
 from openglance.theme import build_brand_icon, build_palette, ensure_app_ico, resolve_theme
 from openglance.ui_main import MainWindow
 
@@ -30,15 +32,76 @@ def enable_per_monitor_dpi() -> None:
             pass
 
 
+def install_crash_handlers() -> None:
+    orig_hook = sys.excepthook
+
+    def _sys_hook(exc_type, exc_value, exc_tb) -> None:
+        if issubclass(exc_type, KeyboardInterrupt):
+            orig_hook(exc_type, exc_value, exc_tb)
+            return
+        log_path = log_crash(exc_type, exc_value, exc_tb, context="main_thread")
+        try:
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                QtWidgets.QMessageBox.critical(
+                    None,
+                    f"{__app_name__} 运行异常",
+                    f"程序遇到未处理异常并已记录诊断日志：\n{log_path}\n\n"
+                    f"错误摘要：{exc_type.__name__}: {exc_value}",
+                )
+        except Exception:
+            pass
+        orig_hook(exc_type, exc_value, exc_tb)
+
+    def _thread_hook(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is SystemExit:
+            return
+        log_crash(args.exc_type, args.exc_value, args.exc_traceback, context=f"thread:{getattr(args.thread, 'name', 'worker')}")
+
+    sys.excepthook = _sys_hook
+    threading.excepthook = _thread_hook
+
+
+def run_self_check() -> int:
+    """Headless integrity check used by CI and release packaging to verify frozen builds."""
+    import cv2
+    import numpy as np
+    import onnxruntime as ort
+    import requests
+    from openglance.vision_engine import VisionEngine
+
+    print(f"[self-check] {__app_name__} v{__version__} frozen={is_frozen()} app_dir={APP_DIR}")
+    print(f"[self-check] cv2={cv2.__version__} numpy={np.__version__} ort={ort.__version__} requests={requests.__version__}")
+    print(f"[self-check] native_exe={NATIVE_EXE} exists={NATIVE_EXE.is_file()}")
+    missing = check_required_models()
+    print(f"[self-check] models_dir={MODELS_DIR} missing_required={missing}")
+    if not NATIVE_EXE.is_file():
+        print("[self-check] ERROR: native/IrCapture.exe missing!", file=sys.stderr)
+        return 2
+    if missing:
+        print(f"[self-check] ERROR: Missing required ONNX models: {missing}", file=sys.stderr)
+        return 3
+    ve = VisionEngine()
+    blank = np.full((240, 320), 120, dtype=np.uint8)
+    cfg = load_config()
+    res = ve.process(blank, cfg, timestamp=1.0, preview_active=False)
+    print(f"[self-check] VisionEngine OK ({res.width}x{res.height}, {res.inference_ms:.1f}ms)")
+    return 0
+
+
 def main() -> int:
+    if "--self-check" in sys.argv:
+        return run_self_check()
+
     set_windows_app_id()
     enable_per_monitor_dpi()
     QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     ensure_dirs()
+    install_crash_handlers()
 
-    # Single-instance mutex so double-clicking launcher twice doesn't fight over the IR camera
+    # Single-instance mutex so double-clicking launcher twice doesn't fight over the camera
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Global\\OpenGlance_SingleInstance_v1")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         app = QtWidgets.QApplication(sys.argv)
@@ -62,6 +125,23 @@ def main() -> int:
     app.setApplicationName(__app_name__)
     ensure_app_ico()
     app.setWindowIcon(build_brand_icon("teal"))
+
+    missing_models = check_required_models()
+    if missing_models:
+        hint = (
+            "如果您下载的是便携发布版，请确保完整解压压缩包内的 models 文件夹。"
+            if is_frozen()
+            else "请先在项目目录执行以下命令下载并校验开源模型：\npython scripts/download_models.py"
+        )
+        QtWidgets.QMessageBox.warning(
+            None,
+            f"{__app_name__} 缺少视觉模型文件",
+            f"未在以下目录找到必需的 ONNX 模型文件：\n{MODELS_DIR}\n\n"
+            f"缺失文件：{', '.join(missing_models)}\n\n{hint}",
+        )
+        if mutex:
+            ctypes.windll.kernel32.CloseHandle(mutex)
+        return 1
 
     win = MainWindow()
     if not cfg.start_minimized and "--minimized" not in sys.argv:

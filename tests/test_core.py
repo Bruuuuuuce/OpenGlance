@@ -442,6 +442,7 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
     def test_all_pages_widgets_overlays_and_live_language_switch(self) -> None:
         """Render every page, custom widget, and overlay across all 3 locales to catch paintEvent crashes in CI."""
         import os
+        import time
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6 import QtWidgets
         from openglance.overlays import MonitorOverlayCommand
@@ -453,14 +454,32 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
         cfg.master_enabled = False
         cfg.pad_battery.enabled = False
 
+        class _DummyVisionEngine:
+            def __init__(self) -> None:
+                self.owner_sample_count = 0
+                self.has_recognizer = True
+
+            def enroll_owner_from_frame(self, *args, **kwargs):
+                self.owner_sample_count += 1
+                return True, "ok", self.owner_sample_count
+
+            def clear_owner_embeddings(self) -> None:
+                self.owner_sample_count = 0
+
+            def process(self, *args, **kwargs):
+                return VisionResult(timestamp=time.monotonic(), width=320, height=240)
+
         with mock.patch("openglance.ui_main.load_config", return_value=cfg), \
              mock.patch("openglance.ui_main.save_config"), \
-             mock.patch("openglance.ui_main.enumerate_cameras", return_value=[]):
+             mock.patch("openglance.ui_main.enumerate_cameras", return_value=[]), \
+             mock.patch("openglance.ui_main.VisionEngine", _DummyVisionEngine), \
+             mock.patch("openglance.ui_main.is_workstation_locked", return_value=False):
             w = MainWindow()
             try:
                 w.resize(1040, 740)
                 w.show()
                 gray = np.full((240, 320), 120, dtype=np.uint8)
+                now = time.monotonic()
                 frame = CameraFrame(
                     gray=gray,
                     enhanced=gray,
@@ -469,7 +488,7 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
                     is_shared=False,
                     bit_depth=10,
                     raw_mean10=420,
-                    timestamp=1.0,
+                    timestamp=now,
                     is_color=False,
                     torch_supported=True,
                 )
@@ -486,7 +505,7 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
                     role="primary",
                 )
                 vis = VisionResult(
-                    timestamp=1.0,
+                    timestamp=now,
                     width=320,
                     height=240,
                     faces=[face],
@@ -499,16 +518,23 @@ class TestFullUiPaintAndRuntimeSmoke(unittest.TestCase):
                     detect_size=(320, 240),
                 )
 
-                for lang in ("zh_CN", "zh_TW", "en_US"):
-                    w._apply_language_change(lang)
-                    for page_idx in range(4):
-                        w._switch_page(page_idx)
-                        if page_idx == 2:
-                            w._on_vision_ui(frame, vis)
-                            w.yaw_gauge.set_values(14.0, 0.0, 16.0, 16.0, 48.0, True, 4.0)
-                            w.yaw_gauge.grab()
-                        app.processEvents()
-                        w.grab()
+                for theme_mode in ("dark", "light"):
+                    w.cfg.theme = theme_mode
+                    w._apply_theme(force=True)
+                    for lang in ("zh_CN", "zh_TW", "en_US"):
+                        w._apply_language_change(lang)
+                        w._on_camera_status_ui("640x480 · 10-bit IR", True)
+                        w._on_vision_ui(frame, vis)
+                        w._on_state_tick()
+                        w.radar.grab()
+                        for page_idx in range(4):
+                            w._switch_page(page_idx)
+                            if page_idx == 2:
+                                w._on_vision_ui(frame, vis)
+                                w.yaw_gauge.set_values(14.0, 0.0, 16.0, 16.0, 48.0, True, 4.0)
+                                w.yaw_gauge.grab()
+                            app.processEvents()
+                            w.grab()
 
                     # Paint all overlays (Screen Shield blur, Watermark, Corner Gaze Badge, Presence Countdown)
                     st = PrivacyTickState(
